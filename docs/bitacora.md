@@ -2532,3 +2532,20 @@ Decisión (aprobada por el usuario): no hay servidor de correo configurado, así
 Tests: `test_api_claves.py` suma `TestOlvideMiClave` (misma respuesta exista o no, un solo pedido, inactivo sin pedido, 400 sin usuario, el dueño lo ve y queda atendido al restablecer, límite 429). Jest: `pedidosClaveParaAtender`. Django: 621 pasan. Node: 305 de 306 (la conocida de `/carta.html`).
 Prueba en navegador: Django de la rama en :8010 sobre una copia de `db.sqlite3` (borrada al terminar). Pedido de `cajero_demo` desde el login → mensaje; el dueño entra → aviso y marca en la tarjeta; restablece → la marca desaparece.
 Al desplegar: correr `migrate` en Aiven (crea la tabla del pedido).
+
+---
+
+## 04/12 — Mejoras de UI en Recetas, Monitor en Vivo e Inventario Base de Insumos
+Rama: `feature/mejoras-ui-inventario`.
+Qué se hizo y por qué:
+- **Scroll suave al abrir "Desglose de Receta" (`web/js/app.js`, `web/css/estilos.css`):** `mostrarDesgloseReceta` ahora recibe `{ desplazar = false }` y ejecuta `panel.scrollIntoView({ behavior: 'smooth', block: 'start' })` dentro de `requestAnimationFrame` solo cuando el usuario hace clic en **"Ver receta"** o en la fila del producto en *Recetas & Rentabilidad* (las recargas automáticas tras editar insumos mantienen `desplazar = false` para no saltar la pantalla). Se sumó `scroll-margin-top: 1rem` a `#panel-desglose-receta`.
+- **Contraste semántico en notificaciones en vivo (`web/css/estilos.css`):** se reforzaron `.evento-item` y sus variantes `.info`, `.exito`, `.peligro` y `.advertencia` con borde izquierdo de `4px` sólido, fondo tintado más visible (`0.10–0.12`), título en color semántico y separación con la hora (`.evento-titulo` con `gap: 0.5rem` y `small` con `flex-shrink: 0`) para distinguir cada tipo de alerta a simple vista.
+- **Ordenamiento por columnas en Inventario Base de Insumos (`web/index.html`, `web/css/estilos.css`, `web/js/logicaPwa.js`, `web/js/app.js`):**
+  - En `web/js/logicaPwa.js` se agregaron `COLUMNAS_ORDEN_INSUMOS`, `siguienteOrdenTabla` y `ordenarInsumosInventario` para ordenar de forma inmutable en sentido ascendente o descendente por `id`, `nombre` (alfabético en español), `stock_actual`, `stock_minimo`, `costo_unitario` y `estado` (`Stock bajo` → `Normal` → `Sin mínimo` → `Inactivo`), con desempate estable.
+  - En `web/index.html` y `web/js/app.js` las 6 cabeceras pasaron a botones interactivos (`.btn-orden-columna`) con flechas indicadoras (`▲`, `▼`, `⇅`) y atributo accesible `aria-sort`.
+- **Tests (`backend-node/tests/unit/logicaPwa.unit.test.js`, `backend-node/tests/integration/clientePwa.integration.test.js`):** se sumaron pruebas unitarias para `siguienteOrdenTabla` y `ordenarInsumosInventario` en las 6 columnas (incluyendo negativos, decimales y desempates), y aserciones de integración sobre `index.html` y `app.js`.
+- **Documentación (`web/README.md`, `docs/bitacora.md`):** se documentó el ordenamiento de inventario y los cambios de UI.
+Cómo probarlo:
+- `node --check web/js/logicaPwa.js; node --check web/js/app.js`
+- `npm --prefix backend-node test`
+- Abrir `http://localhost:3000/app/` (`Ctrl+Shift+R`) y probar: clic en "Ver receta", tarjetas del Monitor en Vivo y clics en las cabeceras de *Inventario Base de Insumos*.
