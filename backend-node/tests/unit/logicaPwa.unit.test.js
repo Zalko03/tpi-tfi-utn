@@ -81,6 +81,7 @@ import {
     obtenerPermisosInicialesEmpleado,
     obtenerPlantillaRol,
     obtenerResumenStockBajo,
+    ordenarInsumosInventario,
     obtenerSonidoParaEvento,
     obtenerUnidadesCompatiblesReceta,
     obtenerVentasOffline,
@@ -99,6 +100,7 @@ import {
     ROLES_PLANTILLAS,
     seccionesVisiblesParaUsuario,
     siguienteIdCarga,
+    siguienteOrdenTabla,
     SONIDOS,
     TAMANO_MAXIMO_ARCHIVO_IMPORTACION_BYTES,
     unificarTrazabilidadRegistros,
@@ -2891,5 +2893,120 @@ describe('pedidosClaveParaAtender', () => {
     test('sin lista o sin usuario no hay pedidos', () => {
         expect(pedidosClaveParaAtender(duenio, null)).toEqual([]);
         expect(pedidosClaveParaAtender(null, equipo)).toEqual([]);
+    });
+});
+
+describe('Ordenamiento de Inventario Base de Insumos', () => {
+    const muestraInsumos = [
+        {
+            id: 19,
+            nombre: 'Azúcar Mascabo Natural',
+            stock_actual: '4280.00',
+            stock_minimo: '1000.00',
+            costo_unitario: '2.50',
+            estado_activo: true,
+        },
+        {
+            id: 4,
+            nombre: 'Queso Criollo',
+            stock_actual: '-930.50',
+            stock_minimo: '500.00',
+            costo_unitario: '27.50',
+            estado_activo: true,
+        },
+        {
+            id: 10,
+            nombre: 'Azúcar blanca',
+            stock_actual: '0.00',
+            stock_minimo: '0.00',
+            costo_unitario: '1.00',
+            estado_activo: true,
+        },
+        {
+            id: 2,
+            nombre: 'Leche Deslactosada',
+            stock_actual: '150.00',
+            stock_minimo: '100.00',
+            costo_unitario: '3.20',
+            estado_activo: false,
+        },
+    ];
+
+    test('siguienteOrdenTabla alterna asc/desc en la misma columna, reinicia en asc al cambiar y resguarda columnas inválidas', () => {
+        expect(siguienteOrdenTabla({ columna: 'nombre', direccion: 'asc' }, 'id')).toEqual({
+            columna: 'id',
+            direccion: 'asc',
+        });
+        expect(siguienteOrdenTabla({ columna: 'id', direccion: 'asc' }, 'id')).toEqual({
+            columna: 'id',
+            direccion: 'desc',
+        });
+        expect(siguienteOrdenTabla({ columna: 'id', direccion: 'desc' }, 'id')).toEqual({
+            columna: 'id',
+            direccion: 'asc',
+        });
+        expect(siguienteOrdenTabla({ columna: 'costo_unitario', direccion: 'desc' }, 'desconocida')).toEqual({
+            columna: 'costo_unitario',
+            direccion: 'desc',
+        });
+    });
+
+    test('ordenarInsumosInventario ordena asc y desc por las 6 columnas sin mutar el array original', () => {
+        const copiaIdsOriginal = muestraInsumos.map((i) => i.id);
+
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'id', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([2, 4, 10, 19]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'id', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([19, 10, 4, 2]);
+
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'nombre', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([10, 19, 2, 4]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'nombre', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([4, 2, 19, 10]);
+
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'stock_actual', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([4, 10, 2, 19]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'stock_actual', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([19, 2, 10, 4]);
+
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'stock_minimo', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([10, 2, 4, 19]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'stock_minimo', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([19, 4, 2, 10]);
+
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'costo_unitario', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([10, 19, 2, 4]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'costo_unitario', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([4, 2, 19, 10]);
+
+        // Estado asc: bajo (4) -> ok (19) -> sin_minimo (10) -> inactivo (2)
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'estado', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([4, 19, 10, 2]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'estado', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([2, 10, 19, 4]);
+
+        // Desempate estable por nombre e id
+        const empatados = [
+            { id: 9, nombre: 'Café', stock_actual: '10', stock_minimo: '5', costo_unitario: '2' },
+            { id: 3, nombre: 'Café', stock_actual: '10', stock_minimo: '5', costo_unitario: '2' },
+            { id: 1, nombre: 'Agua', stock_actual: '10', stock_minimo: '5', costo_unitario: '2' },
+        ];
+        expect(
+            ordenarInsumosInventario(empatados, { columna: 'stock_actual', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([1, 3, 9]);
+
+        expect(muestraInsumos.map((i) => i.id)).toEqual(copiaIdsOriginal);
     });
 });

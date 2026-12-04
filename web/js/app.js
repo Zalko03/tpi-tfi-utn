@@ -75,6 +75,7 @@ import {
     obtenerPermisosInicialesEmpleado,
     obtenerPlantillaRol,
     obtenerResumenStockBajo,
+    ordenarInsumosInventario,
     obtenerSonidoParaEvento,
     obtenerUnidadesCompatiblesReceta,
     obtenerVentasOffline,
@@ -87,6 +88,7 @@ import {
     seccionesVisiblesParaUsuario,
     seleccionarTurnoPropio,
     siguienteIdCarga,
+    siguienteOrdenTabla,
     SONIDOS,
     unificarTrazabilidadRegistros,
     usuarioTienePermiso,
@@ -211,6 +213,7 @@ export const estadoApp = {
     imagenImportacionActual: null,
     ultimoOrigenArchivo: 'texto',
     insumos: [],
+    ordenInsumos: { columna: 'nombre', direccion: 'asc' },
     proveedores: [],
     configuracionFiscal: null,
     turnosHistorial: [],
@@ -2039,12 +2042,39 @@ const abrirModalAjustarStock = (insumo) => {
     modal.style.display = 'flex';
 };
 
+const actualizarCabecerasOrdenInsumos = () => {
+    const { columna, direccion } = estadoApp.ordenInsumos || { columna: 'nombre', direccion: 'asc' };
+    document.querySelectorAll('#subtab-insumos .btn-orden-columna').forEach((btn) => {
+        const colBtn = btn.dataset.ordenColumna || '';
+        const esActiva = colBtn === columna;
+        const etiqueta = btn.querySelector('span')?.textContent?.trim() || colBtn;
+        btn.classList.toggle('activo', esActiva);
+
+        const th = btn.closest('th');
+        if (th) {
+            th.setAttribute(
+                'aria-sort',
+                esActiva ? (direccion === 'desc' ? 'descending' : 'ascending') : 'none'
+            );
+        }
+
+        const icono = btn.querySelector('.icono-orden-columna');
+        if (icono) {
+            icono.textContent = esActiva ? (direccion === 'desc' ? '▼' : '▲') : '⇅';
+        }
+
+        const proximaDir = esActiva && direccion === 'asc' ? 'descendente' : 'ascendente';
+        btn.title = `Ordenar por ${etiqueta} (${proximaDir})`;
+    });
+};
+
 const renderizarTablaInsumos = () => {
     const tbody = $('tabla-insumos-body');
     const avisoBanner = $('aviso-stock-bajo-insumos');
     const thAcciones = $('th-insumos-acciones');
     const puedeEditar = usuarioTienePermiso(estadoApp.usuario, 'insumos.editar');
     if (thAcciones) thAcciones.style.display = puedeEditar ? '' : 'none';
+    actualizarCabecerasOrdenInsumos();
 
     if (avisoBanner) {
         const resumen = obtenerResumenStockBajo(estadoApp.insumos);
@@ -2074,7 +2104,8 @@ const renderizarTablaInsumos = () => {
         return;
     }
 
-    for (const ins of estadoApp.insumos) {
+    const insumosOrdenados = ordenarInsumosInventario(estadoApp.insumos, estadoApp.ordenInsumos);
+    for (const ins of insumosOrdenados) {
         const estadoStock = evaluarEstadoStockInsumo(ins);
         const stockActualTxt = formatearCantidadStock(ins.stock_actual, ins.unidad_base);
         const stockMinTxt =
@@ -2126,7 +2157,8 @@ const poblarSelectoresInsumos = () => {
     for (const sel of selectores) {
         const valorPrevio = sel.value;
         sel.innerHTML = '';
-        for (const ins of estadoApp.insumos) {
+        const insumosOrdenados = ordenarInsumosInventario(estadoApp.insumos, estadoApp.ordenInsumos);
+    for (const ins of insumosOrdenados) {
             const opt = document.createElement('option');
             opt.value = ins.id;
             opt.textContent = `${ins.nombre} (Unidad base: ${ins.unidad_base})`;
@@ -3333,12 +3365,12 @@ const renderizarTablaRecetas = () => {
 
         tr.style.cursor = 'pointer';
         tr.addEventListener('click', () => {
-            mostrarDesgloseReceta(p);
+            mostrarDesgloseReceta(p, { desplazar: true });
         });
 
         tr.querySelector('.btn-ver-receta-producto')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            mostrarDesgloseReceta(p);
+            mostrarDesgloseReceta(p, { desplazar: true });
         });
 
         const btnRecalcular = tr.querySelector('.btn-recalcular-producto');
@@ -3405,7 +3437,7 @@ const eliminarRecetaItem = async (itemId) => {
     }
 };
 
-const mostrarDesgloseReceta = (producto) => {
+const mostrarDesgloseReceta = (producto, { desplazar = false } = {}) => {
     const panel = $('panel-desglose-receta');
     const titulo = $('receta-detalle-nombre');
     const tbody = $('tabla-receta-items-body');
@@ -3531,6 +3563,17 @@ const mostrarDesgloseReceta = (producto) => {
     }
 
     renderizarPanelSugerenciaYCompetencia(producto);
+
+    if (desplazar) {
+        const desplazarAlPanel = () => {
+            panel.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        };
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(desplazarAlPanel);
+        } else {
+            desplazarAlPanel();
+        }
+    }
 };
 
 const eliminarPrecioCompetencia = async (refId) => {
@@ -6707,6 +6750,14 @@ Flete y entrega a local: $4500`;
 
         const motivo = ($('input-baja-empleado-motivo')?.value || '').trim();
         await conCargando($('btn-confirmar-baja-empleado'), () => toggleEstadoUsuario(u, motivo));
+    });
+
+    document.querySelectorAll('#subtab-insumos .btn-orden-columna').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const columna = btn.dataset.ordenColumna || '';
+            estadoApp.ordenInsumos = siguienteOrdenTabla(estadoApp.ordenInsumos, columna);
+            renderizarTablaInsumos();
+        });
     });
 };
 

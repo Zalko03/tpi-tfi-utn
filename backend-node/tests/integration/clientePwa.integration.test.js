@@ -45,6 +45,9 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         expect(res.text).toContain('form-agregar-competencia');
         expect(res.text).toContain('btn-usar-precio-sugerido');
         expect(res.text).toContain('check-compra-iva-incluido');
+        expect(res.text).toContain('btn-orden-columna');
+        expect(res.text).toContain('data-orden-columna="id"');
+        expect(res.text).toContain('data-orden-columna="estado"');
         expect(res.text).toContain('archivo-lista-ia');
         expect(res.text).toContain('/app/vendor/pdfjs/pdf.min.js');
         expect(res.text).toContain('/app/vendor/sheetjs/xlsx.full.min.js');
@@ -203,6 +206,8 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         expect(resAppJs.text).toContain('/api/productos/');
         expect(resAppJs.text).toContain('/api/recetas-items/');
         expect(resAppJs.text).toContain('usuarioTienePermiso');
+        expect(resAppJs.text).toContain('ordenarInsumosInventario');
+        expect(resAppJs.text).toContain('siguienteOrdenTabla');
         expect(resAppJs.text).toContain('Cobro bloqueado: no hay carta cargada.');
         expect(resAppJs.text).not.toContain('extraerItemsDesdeTextoLista');
 

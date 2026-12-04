@@ -4037,6 +4037,113 @@ export const obtenerResumenStockBajo = (insumos = []) => {
     };
 };
 
+export const COLUMNAS_ORDEN_INSUMOS = Object.freeze([
+    'id',
+    'nombre',
+    'stock_actual',
+    'stock_minimo',
+    'costo_unitario',
+    'estado',
+]);
+
+const PRIORIDAD_ESTADO_INSUMO = {
+    bajo: 0,
+    ok: 1,
+    sin_minimo: 2,
+    inactivo: 3,
+};
+
+const parsearNumeroInsumo = (valor) => {
+    const numero = Number(String(valor ?? 0).replace(',', '.'));
+    return Number.isFinite(numero) ? numero : 0;
+};
+
+/**
+ * Calcula el próximo estado de ordenamiento al hacer clic en una columna del inventario.
+ * Si se vuelve a pulsar la columna activa, alterna entre 'asc' y 'desc'.
+ */
+export const siguienteOrdenTabla = (ordenActual = {}, columna = '') => {
+    const actualColumna = COLUMNAS_ORDEN_INSUMOS.includes(ordenActual?.columna)
+        ? ordenActual.columna
+        : 'nombre';
+    const actualDireccion = ordenActual?.direccion === 'desc' ? 'desc' : 'asc';
+
+    if (!COLUMNAS_ORDEN_INSUMOS.includes(columna)) {
+        return { columna: actualColumna, direccion: actualDireccion };
+    }
+
+    if (actualColumna === columna) {
+        return {
+            columna,
+            direccion: actualDireccion === 'asc' ? 'desc' : 'asc',
+        };
+    }
+
+    return { columna, direccion: 'asc' };
+};
+
+/**
+ * Devuelve una copia ordenada del inventario de insumos según columna y dirección.
+ */
+export const ordenarInsumosInventario = (insumos = [], orden = {}) => {
+    const lista = Array.isArray(insumos) ? [...insumos] : [];
+    const columna = COLUMNAS_ORDEN_INSUMOS.includes(orden?.columna) ? orden.columna : 'nombre';
+    const factor = orden?.direccion === 'desc' ? -1 : 1;
+
+    return lista.sort((a, b) => {
+        const insA = a || {};
+        const insB = b || {};
+        let cmp = 0;
+
+        switch (columna) {
+            case 'id':
+                cmp = parsearNumeroInsumo(insA.id) - parsearNumeroInsumo(insB.id);
+                break;
+            case 'stock_actual':
+                cmp =
+                    parsearNumeroInsumo(insA.stock_actual) -
+                    parsearNumeroInsumo(insB.stock_actual);
+                break;
+            case 'stock_minimo':
+                cmp =
+                    parsearNumeroInsumo(insA.stock_minimo) -
+                    parsearNumeroInsumo(insB.stock_minimo);
+                break;
+            case 'costo_unitario':
+                cmp =
+                    parsearNumeroInsumo(insA.costo_unitario) -
+                    parsearNumeroInsumo(insB.costo_unitario);
+                break;
+            case 'estado': {
+                const nivelA = evaluarEstadoStockInsumo(insA).nivel;
+                const nivelB = evaluarEstadoStockInsumo(insB).nivel;
+                cmp =
+                    (PRIORIDAD_ESTADO_INSUMO[nivelA] ?? 99) -
+                    (PRIORIDAD_ESTADO_INSUMO[nivelB] ?? 99);
+                break;
+            }
+            case 'nombre':
+            default:
+                cmp = String(insA.nombre || '').localeCompare(String(insB.nombre || ''), 'es', {
+                    sensitivity: 'base',
+                });
+                break;
+        }
+
+        if (cmp !== 0) {
+            return cmp * factor;
+        }
+
+        const cmpNombre = String(insA.nombre || '').localeCompare(String(insB.nombre || ''), 'es', {
+            sensitivity: 'base',
+        });
+        if (cmpNombre !== 0) {
+            return cmpNombre;
+        }
+        return parsearNumeroInsumo(insA.id) - parsearNumeroInsumo(insB.id);
+    });
+};
+
 
 
 // ============================================================

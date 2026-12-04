@@ -781,12 +781,36 @@ Envío: $2000</textarea>
                                 <table class="tabla-comercial">
                                     <thead>
                                         <tr>
-                                            <th class="col-centro">ID</th>
-                                            <th class="col-texto">Insumo</th>
-                                            <th class="col-numero">Stock actual</th>
-                                            <th class="col-numero">Stock mínimo</th>
-                                            <th class="col-numero">Costo por Unidad Base</th>
-                                            <th class="col-centro">Estado</th>
+                                            <th class="col-centro" aria-sort="none">
+                                                <button type="button" class="btn-orden-columna" data-orden-columna="id">
+                                                    <span>ID</span><span class="icono-orden-columna" aria-hidden="true">⇅</span>
+                                                </button>
+                                            </th>
+                                            <th class="col-texto" aria-sort="ascending">
+                                                <button type="button" class="btn-orden-columna activo" data-orden-columna="nombre">
+                                                    <span>Insumo</span><span class="icono-orden-columna" aria-hidden="true">▲</span>
+                                                </button>
+                                            </th>
+                                            <th class="col-numero" aria-sort="none">
+                                                <button type="button" class="btn-orden-columna" data-orden-columna="stock_actual">
+                                                    <span>Stock actual</span><span class="icono-orden-columna" aria-hidden="true">⇅</span>
+                                                </button>
+                                            </th>
+                                            <th class="col-numero" aria-sort="none">
+                                                <button type="button" class="btn-orden-columna" data-orden-columna="stock_minimo">
+                                                    <span>Stock mínimo</span><span class="icono-orden-columna" aria-hidden="true">⇅</span>
+                                                </button>
+                                            </th>
+                                            <th class="col-numero" aria-sort="none">
+                                                <button type="button" class="btn-orden-columna" data-orden-columna="costo_unitario">
+                                                    <span>Costo por Unidad Base</span><span class="icono-orden-columna" aria-hidden="true">⇅</span>
+                                                </button>
+                                            </th>
+                                            <th class="col-centro" aria-sort="none">
+                                                <button type="button" class="btn-orden-columna" data-orden-columna="estado">
+                                                    <span>Estado</span><span class="icono-orden-columna" aria-hidden="true">⇅</span>
+                                                </button>
+                                            </th>
                                             <th id="th-insumos-acciones" class="col-centro">Acciones</th>
                                         </tr>
                                     </thead>
