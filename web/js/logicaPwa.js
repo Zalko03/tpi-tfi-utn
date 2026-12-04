@@ -3613,7 +3613,7 @@ export const generarSvgQrCarta = (url, opciones = {}) => {
 };
 
 // ============================================================
-// MAPA DE UBICACIÓN EN LA CARTA PÚBLICA (OpenStreetMap)
+// MAPA DE UBICACIÓN EN LA CARTA PÚBLICA (Google Maps)
 // ============================================================
 const parsearCoordenadaMapa = (valor, minimo, maximo) => {
     if (
@@ -3634,11 +3634,54 @@ const parsearCoordenadaMapa = (valor, minimo, maximo) => {
     return numero;
 };
 
+const validarUrlEmbedGoogleMaps = (valor) => {
+    if (typeof valor !== 'string' || !valor.trim()) {
+        return null;
+    }
+    let urlObj;
+    try {
+        urlObj = new URL(valor.trim());
+    } catch {
+        return null;
+    }
+    const hostname = urlObj.hostname.toLowerCase();
+    if (
+        urlObj.protocol !== 'https:' ||
+        (hostname !== 'www.google.com' && hostname !== 'maps.google.com') ||
+        urlObj.pathname !== '/maps/embed' ||
+        !urlObj.searchParams.get('pb')
+    ) {
+        return null;
+    }
+    return urlObj.toString();
+};
+
+const validarUrlExternaGoogleMaps = (valor) => {
+    if (typeof valor !== 'string' || !valor.trim()) {
+        return null;
+    }
+    let urlObj;
+    try {
+        urlObj = new URL(valor.trim());
+    } catch {
+        return null;
+    }
+    const hostname = urlObj.hostname.toLowerCase();
+    const esHostGoogleMaps =
+        hostname === 'maps.google.com' ||
+        hostname === 'maps.app.goo.gl' ||
+        (hostname === 'www.google.com' && urlObj.pathname.startsWith('/maps'));
+    if (urlObj.protocol !== 'https:' || !esHostGoogleMaps) {
+        return null;
+    }
+    return urlObj.toString();
+};
+
 /**
- * Construye las URLs de OpenStreetMap (iframe embebido con bbox/marker y enlace externo)
- * a partir de las coordenadas configuradas. Si faltan o son inválidas, devuelve null.
+ * Construye las URLs de Google Maps (iframe embebido oficial o por coordenadas y enlace externo)
+ * a partir de la configuración del local. Si no hay embedUrl ni coordenadas válidas, devuelve null.
  */
-export const construirUrlsMapaOpenStreetMap = (ubicacion, opciones = {}) => {
+export const construirUrlsMapaGoogleMaps = (ubicacion, opciones = {}) => {
     if (!ubicacion || typeof ubicacion !== 'object') {
         return null;
     }
@@ -3651,30 +3694,40 @@ export const construirUrlsMapaOpenStreetMap = (ubicacion, opciones = {}) => {
         180
     );
 
-    if (latitud === null || longitud === null) {
+    const embedOficial = validarUrlEmbedGoogleMaps(ubicacion.embedUrl ?? ubicacion.urlEmbed);
+    const tieneCoordenadas = latitud !== null && longitud !== null;
+
+    if (!embedOficial && !tieneCoordenadas) {
         return null;
     }
 
-    const deltaBruto = Number(opts.delta ?? 0.004);
-    const delta =
-        Number.isFinite(deltaBruto) && deltaBruto > 0 && deltaBruto <= 1 ? deltaBruto : 0.004;
-
-    const minLat = Math.max(-90, latitud - delta).toFixed(6);
-    const maxLat = Math.min(90, latitud + delta).toFixed(6);
-    const minLon = Math.max(-180, longitud - delta).toFixed(6);
-    const maxLon = Math.min(180, longitud + delta).toFixed(6);
-    const latStr = latitud.toFixed(6);
-    const lonStr = longitud.toFixed(6);
-
     const zoomBruto = Number(opts.zoom ?? 17);
-    const zoom = Number.isInteger(zoomBruto) && zoomBruto >= 1 && zoomBruto <= 19 ? zoomBruto : 17;
+    const zoom = Number.isInteger(zoomBruto) && zoomBruto >= 1 && zoomBruto <= 21 ? zoomBruto : 17;
 
     const direccion =
         typeof ubicacion.direccion === 'string' ? ubicacion.direccion.trim() : '';
 
+    const latStr = tieneCoordenadas ? latitud.toFixed(6) : '';
+    const lonStr = tieneCoordenadas ? longitud.toFixed(6) : '';
+
+    const urlEmbed =
+        embedOficial ||
+        `https://www.google.com/maps?q=${latStr},${lonStr}&z=${zoom}&output=embed`;
+
+    let urlMapa = validarUrlExternaGoogleMaps(ubicacion.urlMapa ?? ubicacion.mapaUrl);
+    if (!urlMapa) {
+        if (tieneCoordenadas) {
+            urlMapa = `https://www.google.com/maps/search/?api=1&query=${latStr},${lonStr}`;
+        } else if (direccion) {
+            urlMapa = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(direccion)}`;
+        } else {
+            urlMapa = 'https://www.google.com/maps';
+        }
+    }
+
     return {
-        urlEmbed: `https://www.openstreetmap.org/export/embed.html?bbox=${minLon},${minLat},${maxLon},${maxLat}&layer=mapnik&marker=${latStr},${lonStr}`,
-        urlMapa: `https://www.openstreetmap.org/?mlat=${latStr}&mlon=${lonStr}#map=${zoom}/${latStr}/${lonStr}`,
+        urlEmbed,
+        urlMapa,
         direccion,
         latitud,
         longitud,
@@ -3683,14 +3736,14 @@ export const construirUrlsMapaOpenStreetMap = (ubicacion, opciones = {}) => {
 
 /**
  * Resuelve la configuración de ubicación del local desde la configuración global de la web.
- * Devuelve null si no hay coordenadas configuradas.
+ * Devuelve null si no hay una URL embebida válida ni coordenadas configuradas.
  */
 export const resolverUbicacionCartaPublica = (configGlobal) => {
     if (!configGlobal || typeof configGlobal !== 'object') {
         return null;
     }
     const ubicacion = configGlobal.ubicacionLocal ?? configGlobal.ubicacion ?? null;
-    const mapa = construirUrlsMapaOpenStreetMap(ubicacion);
+    const mapa = construirUrlsMapaGoogleMaps(ubicacion);
     if (!mapa) {
         return null;
     }
@@ -3702,7 +3755,7 @@ export const resolverUbicacionCartaPublica = (configGlobal) => {
 
 /**
  * Muestra u oculta la sección "Dónde estamos" en la carta pública según la configuración.
- * Si no hay coordenadas válidas, mantiene la sección oculta y no asigna src al iframe.
+ * Si no hay URL embebida ni coordenadas válidas, mantiene la sección oculta y no asigna src al iframe.
  */
 export const renderizarUbicacionCarta = (elementos = {}, configGlobal = null) => {
     const { seccion, direccionEl, iframe, enlace } = elementos || {};

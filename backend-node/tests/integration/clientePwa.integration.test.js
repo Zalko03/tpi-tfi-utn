@@ -83,7 +83,7 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         expect(resAppCarta.status).toBe(200);
         expect(resAppCarta.headers['content-type']).toMatch(/text\/html/);
         expect(resAppCarta.headers['content-security-policy']).toContain(
-            'frame-src https://www.openstreetmap.org'
+            'frame-src https://www.google.com'
         );
         expect(resAppCarta.text).toContain('Carta Digital');
         expect(resAppCarta.text).toContain('carta-buscador');
@@ -93,8 +93,11 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         expect(resAppCarta.text).toContain('Abrir en el mapa');
         expect(resAppCarta.text).toContain('(se abre en una pestaña nueva)');
         expect(resAppCarta.text).toContain('carta-ubicacion-iframe');
+        expect(resAppCarta.text).toContain('allowfullscreen=""');
         expect(resAppCarta.text).toContain('referrerpolicy="strict-origin-when-cross-origin"');
-        expect(resAppCarta.text).toContain('sandbox="allow-scripts allow-same-origin"');
+        expect(resAppCarta.text).toContain(
+            'sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"'
+        );
         expect(resAppCarta.text).toContain('js/config.js');
         expect(resAppCarta.text).toContain('js/carta.js');
         expect(resAppCarta.text).not.toContain('input-token-jwt');
@@ -102,7 +105,7 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         expect(resRaizCarta.status).toBe(200);
         expect(resRaizCarta.headers['content-type']).toMatch(/text\/html/);
         expect(resRaizCarta.headers['content-security-policy']).toContain(
-            'frame-src https://www.openstreetmap.org'
+            'frame-src https://www.google.com'
         );
         expect(resRaizCarta.text).toContain('Carta Digital');
         expect(resRaizCarta.text).toContain('carta-donde-estamos');
@@ -143,7 +146,7 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         vm.runInNewContext(resSw.text, { URL, module: moduloSw, exports: moduloSw.exports });
         const { debeIgnorarPeticionSw, NOMBRE_CACHE } = moduloSw.exports;
 
-        expect(NOMBRE_CACHE).toBe('cafe-gestion-pwa-v5');
+        expect(NOMBRE_CACHE).toBe('cafe-gestion-pwa-v6');
         expect(typeof debeIgnorarPeticionSw).toBe('function');
         expect(
             debeIgnorarPeticionSw(
@@ -168,7 +171,7 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         ).toBe(true);
         expect(
             debeIgnorarPeticionSw(
-                'https://www.openstreetmap.org/export/embed.html?layer=mapnik',
+                'https://www.google.com/maps/embed?pb=test',
                 'document',
                 'https://cafe.local'
             )

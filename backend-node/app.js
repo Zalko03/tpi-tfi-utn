@@ -38,7 +38,7 @@ app.use(
                 styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
                 fontSrc: ["'self'", 'https://fonts.gstatic.com'],
                 imgSrc: ["'self'", 'data:'],
-                frameSrc: ['https://www.openstreetmap.org'],
+                frameSrc: ['https://www.google.com'],
                 connectSrc: [
                     "'self'",
                     // Render: cuando la web se abre desde /app de Node publicado, habla con estos hosts.

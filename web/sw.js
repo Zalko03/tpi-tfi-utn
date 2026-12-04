@@ -1,4 +1,4 @@
-const NOMBRE_CACHE = 'cafe-gestion-pwa-v5';
+const NOMBRE_CACHE = 'cafe-gestion-pwa-v6';
 const RECURSOS_CASCARA = [
     '/app/',
     '/app/index.html',
@@ -32,7 +32,7 @@ const RECURSOS_CASCARA = [
 
 /**
  * Determina si una petición debe ser ignorada por el Service Worker (no interceptar ni cachear).
- * Se ignoran peticiones de otros orígenes, destinos 'iframe' y URLs de OpenStreetMap.
+ * Se ignoran peticiones de otros orígenes, destinos 'iframe' y URLs de Google Maps.
  */
 function debeIgnorarPeticionSw(url, destino = '', origen = '') {
     if (!url) {
@@ -57,7 +57,12 @@ function debeIgnorarPeticionSw(url, destino = '', origen = '') {
         return true;
     }
 
-    if (hostname === 'openstreetmap.org' || hostname.endsWith('.openstreetmap.org')) {
+    if (
+        hostname === 'google.com' ||
+        hostname.endsWith('.google.com') ||
+        hostname === 'gstatic.com' ||
+        hostname.endsWith('.gstatic.com')
+    ) {
         return true;
     }
 
@@ -95,7 +100,7 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function') 
         const url = new URL(evento.request.url);
         const origenPropio = self.location ? self.location.origin : '';
 
-        // Nunca interceptar ni cachear iframes ni peticiones externas (ej. mapa de OpenStreetMap)
+        // Nunca interceptar ni cachear iframes ni peticiones externas (ej. mapa de Google Maps)
         if (debeIgnorarPeticionSw(url, evento.request.destination, origenPropio)) {
             return;
         }

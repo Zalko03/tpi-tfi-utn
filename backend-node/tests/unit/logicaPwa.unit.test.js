@@ -21,7 +21,7 @@ import {
     calcularResumenCarrito,
     construirDictPermisosDesdeSeleccion,
     construirUrlCartaPublica,
-    construirUrlsMapaOpenStreetMap,
+    construirUrlsMapaGoogleMaps,
     consultarDisponibilidadDemoApi,
     describirAcotamientoSugerido,
     fechaIsoATexto,
@@ -2277,62 +2277,112 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
         });
     });
 
-    describe('Mapa de ubicación OpenStreetMap en carta pública (T8)', () => {
-        it('construirUrlsMapaOpenStreetMap arma URL embebida con bbox/marker y enlace externo válido', () => {
-            const resultado = construirUrlsMapaOpenStreetMap(
-                {
-                    direccion: '  Av. San Martín 1420, Resistencia, Chaco  ',
-                    latitud: -27.4514,
-                    longitud: -58.9867,
-                },
-                { delta: 0.005, zoom: 17 }
-            );
+    describe('Mapa de ubicación Google Maps en carta pública (T8)', () => {
+        it('construirUrlsMapaGoogleMaps prioriza embedUrl oficial, arma enlace externo y conserva coordenadas', () => {
+            const urlEmbedOficial =
+                'https://www.google.com/maps/embed?pb=!1m14!1m8!1m3!1d435.58!2d-58.9867!3d-27.4514!3m2!1i1024!2i768!4f13.1!5e0!3m2!1ses-419!2sar!4v1700000000000!5m2!1ses-419!2sar';
+            const resultado = construirUrlsMapaGoogleMaps({
+                direccion: '  Av. San Martín 1420, Resistencia, Chaco  ',
+                embedUrl: urlEmbedOficial,
+                latitud: -27.4514,
+                longitud: -58.9867,
+            });
 
             expect(resultado).not.toBeNull();
             expect(resultado.direccion).toBe('Av. San Martín 1420, Resistencia, Chaco');
             expect(resultado.latitud).toBe(-27.4514);
             expect(resultado.longitud).toBe(-58.9867);
-
-            const embedUrl = new URL(resultado.urlEmbed);
-            expect(embedUrl.origin).toBe('https://www.openstreetmap.org');
-            expect(embedUrl.pathname).toBe('/export/embed.html');
-            expect(embedUrl.searchParams.get('layer')).toBe('mapnik');
-            expect(embedUrl.searchParams.get('bbox')).toBe(
-                '-58.991700,-27.456400,-58.981700,-27.446400'
-            );
-            expect(embedUrl.searchParams.get('marker')).toBe('-27.451400,-58.986700');
-
+            expect(resultado.urlEmbed).toBe(urlEmbedOficial);
             expect(resultado.urlMapa).toBe(
-                'https://www.openstreetmap.org/?mlat=-27.451400&mlon=-58.986700#map=17/-27.451400/-58.986700'
+                'https://www.google.com/maps/search/?api=1&query=-27.451400,-58.986700'
             );
+
+            const soloEmbedConDireccion = construirUrlsMapaGoogleMaps({
+                direccion: 'Mariano I. Loza 475, Goya',
+                embedUrl: urlEmbedOficial,
+            });
+            expect(soloEmbedConDireccion).not.toBeNull();
+            expect(soloEmbedConDireccion.urlEmbed).toBe(urlEmbedOficial);
+            expect(soloEmbedConDireccion.urlMapa).toBe(
+                'https://www.google.com/maps/search/?api=1&query=Mariano%20I.%20Loza%20475%2C%20Goya'
+            );
+            expect(soloEmbedConDireccion.latitud).toBeNull();
+            expect(soloEmbedConDireccion.longitud).toBeNull();
+
+            const conUrlMapaExplicita = construirUrlsMapaGoogleMaps({
+                embedUrl: urlEmbedOficial,
+                urlMapa: 'https://maps.app.goo.gl/EjemploSapori',
+            });
+            expect(conUrlMapaExplicita.urlMapa).toBe('https://maps.app.goo.gl/EjemploSapori');
         });
 
-        it('construirUrlsMapaOpenStreetMap y resolverUbicacionCartaPublica devuelven null sin coordenadas válidas', () => {
-            expect(construirUrlsMapaOpenStreetMap(null)).toBeNull();
-            expect(construirUrlsMapaOpenStreetMap({})).toBeNull();
+        it('construirUrlsMapaGoogleMaps usa coordenadas como fallback cuando no hay embedUrl y devuelve null sin datos válidos', () => {
+            const fallbackCoords = construirUrlsMapaGoogleMaps(
+                {
+                    direccion: 'Av. San Martín 1420',
+                    latitud: -27.4514,
+                    longitud: -58.9867,
+                },
+                { zoom: 17 }
+            );
+            expect(fallbackCoords).not.toBeNull();
+            const embedFallback = new URL(fallbackCoords.urlEmbed);
+            expect(embedFallback.origin).toBe('https://www.google.com');
+            expect(embedFallback.pathname).toBe('/maps');
+            expect(embedFallback.searchParams.get('q')).toBe('-27.451400,-58.986700');
+            expect(embedFallback.searchParams.get('z')).toBe('17');
+            expect(embedFallback.searchParams.get('output')).toBe('embed');
+            expect(fallbackCoords.urlMapa).toBe(
+                'https://www.google.com/maps/search/?api=1&query=-27.451400,-58.986700'
+            );
+
+            expect(construirUrlsMapaGoogleMaps(null)).toBeNull();
+            expect(construirUrlsMapaGoogleMaps({})).toBeNull();
             expect(
-                construirUrlsMapaOpenStreetMap({
+                construirUrlsMapaGoogleMaps({
                     direccion: 'Av. San Martín 1420',
                     latitud: null,
                     longitud: -58.9867,
                 })
             ).toBeNull();
             expect(
-                construirUrlsMapaOpenStreetMap({
+                construirUrlsMapaGoogleMaps({
                     latitud: '',
                     longitud: '',
                 })
             ).toBeNull();
             expect(
-                construirUrlsMapaOpenStreetMap({
+                construirUrlsMapaGoogleMaps({
                     latitud: -91,
                     longitud: -58.9867,
                 })
             ).toBeNull();
             expect(
-                construirUrlsMapaOpenStreetMap({
+                construirUrlsMapaGoogleMaps({
                     latitud: -27.4514,
                     longitud: 181,
+                })
+            ).toBeNull();
+
+            // Rechaza embedUrl inseguras, sin parámetro pb o de otros dominios
+            expect(
+                construirUrlsMapaGoogleMaps({
+                    embedUrl: 'javascript:alert(1)',
+                })
+            ).toBeNull();
+            expect(
+                construirUrlsMapaGoogleMaps({
+                    embedUrl: 'http://www.google.com/maps/embed?pb=!1m14',
+                })
+            ).toBeNull();
+            expect(
+                construirUrlsMapaGoogleMaps({
+                    embedUrl: 'https://evil.example/maps/embed?pb=!1m14',
+                })
+            ).toBeNull();
+            expect(
+                construirUrlsMapaGoogleMaps({
+                    embedUrl: 'https://www.google.com/maps/embed',
                 })
             ).toBeNull();
 
@@ -2345,21 +2395,21 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
             ).toBeNull();
         });
 
-        it('renderizarUbicacionCarta mantiene oculta la sección sin coordenadas y no asigna src al iframe', () => {
+        it('renderizarUbicacionCarta mantiene oculta la sección sin configuración válida y no asigna src al iframe', () => {
             const atributosRemovidosIframe = [];
             const atributosRemovidosEnlace = [];
             const elementos = {
                 seccion: { hidden: false },
                 direccionEl: { textContent: 'Vieja dirección', hidden: false },
                 iframe: {
-                    src: 'https://www.openstreetmap.org/previo',
+                    src: 'https://www.google.com/maps/embed?pb=previo',
                     removeAttribute: (nombre) => {
                         atributosRemovidosIframe.push(nombre);
                         delete elementos.iframe.src;
                     },
                 },
                 enlace: {
-                    href: 'https://www.openstreetmap.org/previo',
+                    href: 'https://www.google.com/maps/previo',
                     removeAttribute: (nombre) => {
                         atributosRemovidosEnlace.push(nombre);
                         delete elementos.enlace.href;
@@ -2368,7 +2418,12 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
             };
 
             const mostrado = renderizarUbicacionCarta(elementos, {
-                ubicacionLocal: { direccion: 'Sin mapa', latitud: null, longitud: null },
+                ubicacionLocal: {
+                    direccion: 'Sin mapa',
+                    embedUrl: null,
+                    latitud: null,
+                    longitud: null,
+                },
             });
 
             expect(mostrado).toBe(false);
@@ -2403,14 +2458,15 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
             expect(elementos.direccionEl.hidden).toBe(false);
             expect(elementos.direccionEl.textContent).toContain('Mariano I. Loza 475');
             expect(elementos.direccionEl.textContent).toContain('Goya, Corrientes');
-            expect(elementos.iframe.src).toMatch(
-                /^https:\/\/www\.openstreetmap\.org\/export\/embed\.html\?bbox=.*&layer=mapnik&marker=/
+            expect(elementos.iframe.src).toMatch(/^https:\/\/www\.google\.com\/maps\/embed\?pb=/);
+            expect(elementos.iframe.src).toContain('Sapori%20Caf%C3%A9');
+            expect(elementos.enlace.href).toMatch(
+                /^https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=/
             );
-            expect(elementos.enlace.href).toMatch(/^https:\/\/www\.openstreetmap\.org\/\?mlat=/);
         });
 
-        it('construirUrlsMapaOpenStreetMap soporta opciones null, strings numéricos, límites exactos y alias lat/lon/lng', () => {
-            const conOpcionesNull = construirUrlsMapaOpenStreetMap(
+        it('construirUrlsMapaGoogleMaps soporta opciones null, strings numéricos, límites exactos y alias lat/lon/lng', () => {
+            const conOpcionesNull = construirUrlsMapaGoogleMaps(
                 { lat: '-27.4514', lon: '-58.9867', direccion: 'Plaza 25 de Mayo' },
                 null
             );
@@ -2418,34 +2474,34 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
             expect(conOpcionesNull.latitud).toBe(-27.4514);
             expect(conOpcionesNull.longitud).toBe(-58.9867);
 
-            const enBordes = construirUrlsMapaOpenStreetMap({
+            const enBordes = construirUrlsMapaGoogleMaps({
                 lat: -90,
                 lng: 180,
                 direccion: '',
             });
             expect(enBordes).not.toBeNull();
             expect(enBordes.direccion).toBe('');
-            expect(enBordes.urlEmbed).toContain('marker=-90.000000,180.000000');
+            expect(enBordes.urlEmbed).toContain('q=-90.000000,180.000000');
 
-            const enOrigen = construirUrlsMapaOpenStreetMap({ latitud: 0, longitud: 0 });
+            const enOrigen = construirUrlsMapaGoogleMaps({ latitud: 0, longitud: 0 });
             expect(enOrigen).not.toBeNull();
             expect(enOrigen.latitud).toBe(0);
             expect(enOrigen.longitud).toBe(0);
 
             expect(
-                construirUrlsMapaOpenStreetMap({ latitud: true, longitud: -58.98 })
+                construirUrlsMapaGoogleMaps({ latitud: true, longitud: -58.98 })
             ).toBeNull();
             expect(
-                construirUrlsMapaOpenStreetMap({ latitud: false, longitud: -58.98 })
+                construirUrlsMapaGoogleMaps({ latitud: false, longitud: -58.98 })
             ).toBeNull();
             expect(
-                construirUrlsMapaOpenStreetMap({ latitud: {}, longitud: [] })
+                construirUrlsMapaGoogleMaps({ latitud: {}, longitud: [] })
             ).toBeNull();
             expect(
-                construirUrlsMapaOpenStreetMap({ latitud: Number.NaN, longitud: -58.98 })
+                construirUrlsMapaGoogleMaps({ latitud: Number.NaN, longitud: -58.98 })
             ).toBeNull();
             expect(
-                construirUrlsMapaOpenStreetMap({ latitud: Number.POSITIVE_INFINITY, longitud: -58.98 })
+                construirUrlsMapaGoogleMaps({ latitud: Number.POSITIVE_INFINITY, longitud: -58.98 })
             ).toBeNull();
 
             const elementos = {
@@ -2463,17 +2519,17 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
             expect(elementos.direccionEl.hidden).toBe(true);
         });
 
-        it('debeIgnorarPeticionSw en web/sw.js ignora otros orígenes, destino iframe, URLs vacías/inválidas y subdominios OSM', () => {
+        it('debeIgnorarPeticionSw en web/sw.js ignora otros orígenes, destino iframe, URLs vacías/inválidas y dominios de Google Maps', () => {
             const requireCjs = createRequire(import.meta.url);
             const { debeIgnorarPeticionSw, NOMBRE_CACHE } = requireCjs('../../../web/sw.js');
 
-            expect(NOMBRE_CACHE).toBe('cafe-gestion-pwa-v5');
+            expect(NOMBRE_CACHE).toBe('cafe-gestion-pwa-v6');
             expect(debeIgnorarPeticionSw('', 'document', 'https://sapori.local')).toBe(true);
             expect(debeIgnorarPeticionSw(null, 'document', 'https://sapori.local')).toBe(true);
             expect(debeIgnorarPeticionSw('http://[', 'document', 'https://sapori.local')).toBe(true);
             expect(
                 debeIgnorarPeticionSw(
-                    'https://tile.openstreetmap.org/17/44056/76251.png',
+                    'https://maps.gstatic.com/mapfiles/api-3/images/spotlight-poi2.png',
                     'image',
                     'https://sapori.local'
                 )
@@ -2501,23 +2557,30 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
             ).toBe(true);
             expect(
                 debeIgnorarPeticionSw(
-                    new URL('https://www.openstreetmap.org/export/embed.html?bbox=1,2,3,4'),
+                    new URL('https://www.google.com/maps/embed?pb=!1m14'),
                     '',
-                    'https://www.openstreetmap.org'
+                    'https://www.google.com'
                 )
             ).toBe(true);
             expect(
                 debeIgnorarPeticionSw(
-                    'https://openstreetmap.org/',
+                    'https://google.com/',
                     'document',
-                    'https://openstreetmap.org'
+                    'https://google.com'
                 )
             ).toBe(true);
             expect(
                 debeIgnorarPeticionSw(
-                    'https://fakeopenstreetmap.org/app.js',
+                    'https://gstatic.com/',
                     'script',
-                    'https://fakeopenstreetmap.org'
+                    'https://gstatic.com'
+                )
+            ).toBe(true);
+            expect(
+                debeIgnorarPeticionSw(
+                    'https://fakegoogle.com/app.js',
+                    'script',
+                    'https://fakegoogle.com'
                 )
             ).toBe(false);
         });

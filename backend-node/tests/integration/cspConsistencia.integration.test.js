@@ -37,12 +37,12 @@ const cspNode = async () => {
 const DIRECTIVAS_COMUNES = ['script-src', 'style-src', 'font-src', 'img-src', 'frame-src', 'connect-src'];
 
 describe('Consistencia de la Content-Security-Policy de la web', () => {
-    it('Vercel, nginx y Node permiten Google Fonts y el mapa de OpenStreetMap', async () => {
+    it('Vercel, nginx y Node permiten Google Fonts y el mapa de Google Maps', async () => {
         for (const csp of [cspVercel(), cspNginx(), await cspNode()]) {
             const d = aDirectivas(csp);
             expect(d['style-src'].has('https://fonts.googleapis.com')).toBe(true);
             expect(d['font-src'].has('https://fonts.gstatic.com')).toBe(true);
-            expect(d['frame-src'].has('https://www.openstreetmap.org')).toBe(true);
+            expect(d['frame-src'].has('https://www.google.com')).toBe(true);
             expect([...d['script-src']]).toEqual(["'self'"]);
         }
     });
