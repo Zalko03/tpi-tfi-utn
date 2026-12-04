@@ -2532,3 +2532,20 @@ Decisión (aprobada por el usuario): no hay servidor de correo configurado, así
 Tests: `test_api_claves.py` suma `TestOlvideMiClave` (misma respuesta exista o no, un solo pedido, inactivo sin pedido, 400 sin usuario, el dueño lo ve y queda atendido al restablecer, límite 429). Jest: `pedidosClaveParaAtender`. Django: 621 pasan. Node: 305 de 306 (la conocida de `/carta.html`).
 Prueba en navegador: Django de la rama en :8010 sobre una copia de `db.sqlite3` (borrada al terminar). Pedido de `cajero_demo` desde el login → mensaje; el dueño entra → aviso y marca en la tarjeta; restablece → la marca desaparece.
 Al desplegar: correr `migrate` en Aiven (crea la tabla del pedido).
+
+---
+
+## 04/12 — Migración del mapa de la carta pública de OpenStreetMap a Google Maps (`<iframe>` oficial gratuito)
+Rama: `feature/mapa-google-maps`.
+Qué se hizo y por qué:
+- **Reemplazo de proveedor de mapa (`web/js/config.js`, `web/js/logicaPwa.js`, `web/carta.html`):** se migró la sección "Dónde estamos" de la Carta Digital pública de OpenStreetMap al `<iframe>` oficial gratuito de Google Maps (sin API Key ni facturación) provisto por el usuario para mostrar la ficha completa de **Sapori Café** en lugar de un pin genérico. En `web/js/config.js` se agregó `ubicacionLocal.embedUrl` junto con la dirección y coordenadas del local. En `web/js/logicaPwa.js` se reemplazó `construirUrlsMapaOpenStreetMap` por `construirUrlsMapaGoogleMaps` (validando estrictamente que `embedUrl` sea `https://` de Google Maps `/maps/embed?pb=...`, con fallback automático a `https://www.google.com/maps?q=lat,lon&z=zoom&output=embed` si solo hay coordenadas, y enlace externo `https://www.google.com/maps/search/?api=1&query=...`). En `web/carta.html` se agregó `allowfullscreen=""` y se amplió `sandbox` a `allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox` para habilitar "Ver mapa más grande" / "Cómo llegar" dentro del embed manteniendo el aislamiento.
+- **CSP sincronizada en las 3 capas (`backend-node/app.js`, `web/nginx.conf`, `vercel.json`):** se actualizó `frame-src` de `https://www.openstreetmap.org` a `https://www.google.com` en Helmet, Nginx y Vercel para que los tres entornos sigan coincidiendo y permitan el `<iframe>` sin comodines.
+- **Service Worker (`web/sw.js`):** se actualizó `NOMBRE_CACHE` de `cafe-gestion-pwa-v5` a `cafe-gestion-pwa-v6` para refrescar la cáscara PWA y se reemplazó la exclusión de `openstreetmap.org` por `google.com` y `gstatic.com` en `debeIgnorarPeticionSw`.
+- **Conexión modificada (`docs/CONNECTIONS.md`, `docs/ARCHITECTURE.md`, `README.md`, `web/README.md`):** se actualizó la conexión T8 (`web/carta.html` → `https://www.google.com`) y la documentación de arquitectura.
+- **Tests (`backend-node/tests/unit/logicaPwa.unit.test.js`, `tests/integration/clientePwa.integration.test.js`, `tests/integration/cspConsistencia.integration.test.js`, `tests/integration/seguridadHardening.integration.test.js`):** se cubrió `construirUrlsMapaGoogleMaps` (con `embedUrl` oficial, fallback por coordenadas, validación/rechazo de URLs inválidas y lectura de `web/js/config.js`), `debeIgnorarPeticionSw` con `v6` y Google Maps, las cabeceras CSP en los 3 entornos y el HTML de `carta.html`.
+Cómo probarlo:
+- `node --check web/js/config.js; node --check web/js/logicaPwa.js; node --check web/js/carta.js; node --check web/sw.js`
+- `npm --prefix backend-node test`
+- `npm --prefix backend-node run lint`
+- `npm --prefix backend-node run format`
+- Abrir `/app/carta.html` (o `/carta.html`) y verificar la sección "Dónde estamos" con el mapa embebido de Google Maps de Sapori Café y el enlace "Abrir en el mapa".

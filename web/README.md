@@ -14,7 +14,7 @@ Interfaz web instalable (**Progressive Web App**) del sistema **Sapori Stock** (
    - **Reportes, Tablero en Vivo y Consultor IA (HU8, HU10, HU11, HU13):** feed Socket.IO en tiempo real (`venta.registrada`, `venta.anulada`, `costo.actualizado`, `stock.bajo`, `importacion.lista`), ganancia diaria, ranking de productos, simulador de punto de equilibrio y metas, y resumen semanal con IA.
    - **Configuración del Local y Equipo (HU6, HU14):** pantalla exclusiva del Dueño para declarar condición fiscal e inspeccionar historial, banners de aviso cuando no está declarada, y gestión de personal con plantillas de rol y 30 permisos granulares.
 2. **Carta Digital Pública por QR (`carta.html`, `js/carta.js`, `js/config.js`, HU15):**
-   - Vista pública mobile-first de solo lectura (sin login ni JWT) que consulta `GET /api/carta-publica/`, permite buscar productos y muestra el mapa embebido de OpenStreetMap ("Dónde estamos") configurado en `web/js/config.js` con exclusión explícita de peticiones externas en `sw.js`.
+   - Vista pública mobile-first de solo lectura (sin login ni JWT) que consulta `GET /api/carta-publica/`, permite buscar productos y muestra el mapa embebido de Google Maps ("Dónde estamos") configurado en `web/js/config.js` con exclusión explícita de peticiones externas en `sw.js`.
 3. **Reverse Proxy perimetral en Docker (`nginx.conf`, `Dockerfile`):**
    - Publica la PWA en el puerto `80`, inyecta cabeceras de seguridad (`Content-Security-Policy`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`) y distribuye rutas entre `backend-django` (`/api/*`) y `backend-node` (`/socket.io/`, `/v1/resumen-semanal`, `/api/importaciones`, `/api/historial-precios`, `/api/snapshots-costeo`, `/api/productos/:id/resumen-costo`).
 
@@ -28,16 +28,16 @@ web/
 ├── Dockerfile                        # Imagen nginx:1.27-alpine con estáticos PWA y nginx.conf
 ├── nginx.conf                        # Reverse proxy, CSP, compresión Gzip y /healthz
 ├── manifest.webmanifest              # Metadatos instalables de la PWA
-├── sw.js                             # Service Worker (caché cafe-gestion-pwa-v5, Network-First)
+├── sw.js                             # Service Worker (caché cafe-gestion-pwa-v6, Network-First)
 ├── index.html                        # Shell principal de la aplicación comercial
-├── carta.html                        # Carta Digital pública por QR + mapa OpenStreetMap
+├── carta.html                        # Carta Digital pública por QR + mapa Google Maps
 ├── css/
 │   └── estilos.css                   # Diseño responsive y estilos de ticket térmico
 ├── js/
 │   ├── app.js                        # Orquestación de DOM, APIs, Socket.IO, POS y vistas
 │   ├── logicaPwa.js                  # Lógica pura testeable (centavos, CSV, QR SVG, stock, sugerido, RBAC, cola offline)
 │   ├── carta.js                      # Carga pública de productos y mapa en carta.html
-│   └── config.js                     # Ubicación del local (dirección y coordenadas)
+│   └── config.js                     # Ubicación del local (dirección, embedUrl de Google Maps y coordenadas)
 └── vendor/                           # Librerías estáticas cacheadas offline (sin CDN)
     ├── mammoth/                      # Lectura local de .docx
     ├── pdfjs/                        # Extracción local de .pdf (pdf.min.js + pdf.worker.min.js)

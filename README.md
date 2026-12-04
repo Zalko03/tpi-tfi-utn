@@ -1,6 +1,6 @@
 # cafe-gestion (Sapori Stock)
 
-Sistema de gestión comercial y contable para cafetería de especialidad y panadería artesanal: costeo dinámico de recetas por unidad base (`g`, `ml`, `un`), prorrateo de envíos en compras, punto de venta (POS) con lectura de códigos de barras, arqueo ciego de caja, cola de ventas offline en `localStorage`, importación híbrida de listas de precios con IA (Groq LPU / Gemini / Ollama) y contingencia CSV, consultor IA de rendimiento semanal, reportes por fecha y Carta Digital pública por QR con mapa embebido de OpenStreetMap.
+Sistema de gestión comercial y contable para cafetería de especialidad y panadería artesanal: costeo dinámico de recetas por unidad base (`g`, `ml`, `un`), prorrateo de envíos en compras, punto de venta (POS) con lectura de códigos de barras, arqueo ciego de caja, cola de ventas offline en `localStorage`, importación híbrida de listas de precios con IA (Groq LPU / Gemini / Ollama) y contingencia CSV, consultor IA de rendimiento semanal, reportes por fecha y Carta Digital pública por QR con mapa embebido de Google Maps.
 
 Trabajo Final Integrador (TFI) — Programación IV, UTN FRRe.
 
@@ -10,7 +10,7 @@ Trabajo Final Integrador (TFI) — Programación IV, UTN FRRe.
 
 | Servicio | Tecnología | Rol Principal | Puerto |
 |---|---|---|---|
-| `web` / `web-proxy` | HTML5, CSS3, JS ES Modules, Service Worker + Nginx 1.27 Alpine | PWA comercial (POS, recetas, compras, caja, reportes), Carta Digital pública (`carta.html`) con QR SVG ISO/IEC 18004 y mapa OpenStreetMap, y reverse proxy en Docker | `80` (Docker) / servido en `/app/` por Node en modo local |
+| `web` / `web-proxy` | HTML5, CSS3, JS ES Modules, Service Worker + Nginx 1.27 Alpine | PWA comercial (POS, recetas, compras, caja, reportes), Carta Digital pública (`carta.html`) con QR SVG ISO/IEC 18004 y mapa Google Maps, y reverse proxy en Docker | `80` (Docker) / servido en `/app/` por Node en modo local |
 | `backend-django` | Django 5 + DRF + PostgreSQL 16 (SQLite opcional en dev) + Gunicorn 23 | Núcleo transaccional: insumos, compras, recetas, ventas, turnos/movimientos de caja, roles/permisos, emisor JWT RS256 y `GET /api/carta-publica/` | `8000` |
 | `backend-node` | Express 5 + Mongoose + MongoDB 7 + Socket.IO 4 | Subdominio documental (`historial_precios`, `snapshots_costeo`, `importaciones_ia`), salas Socket.IO autenticadas y orquestación hacia `ai-service` y Django | `3000` |
 | `ai-service` | FastAPI + Pydantic v2 + Groq / Gemini / Ollama | `POST /v1/extraer-precios` (texto/foto) y `POST /v1/resumen-semanal`, con validación tipada y respuesta de contingencia | `8001` |
