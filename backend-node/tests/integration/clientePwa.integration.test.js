@@ -48,6 +48,17 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         expect(res.text).toContain('btn-orden-columna');
         expect(res.text).toContain('data-orden-columna="id"');
         expect(res.text).toContain('data-orden-columna="estado"');
+        expect(res.text).toContain('bloque-calculadora-vuelto');
+        expect(res.text).toContain('input-efectivo-recibido');
+        expect(res.text).toContain('input-buscar-insumos');
+        expect(res.text).toContain('btn-filtro-insumos-stock-bajo');
+        expect(res.text).toContain('input-buscar-recetas');
+        expect(res.text).toContain('btn-limpiar-notificaciones');
+        expect(res.text).toContain('btn-sugerencia-reposicion');
+        expect(res.text).toContain('modal-sugerencia-reposicion');
+        expect(res.text).toContain('panel-ficha-carta-producto');
+        expect(res.text).toContain('panel-historial-costos-receta');
+        expect(res.text).toContain('panel-graficos-reportes');
         expect(res.text).toContain('archivo-lista-ia');
         expect(res.text).toContain('/app/vendor/pdfjs/pdf.min.js');
         expect(res.text).toContain('/app/vendor/sheetjs/xlsx.full.min.js');
@@ -90,6 +101,7 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         );
         expect(resAppCarta.text).toContain('Carta Digital');
         expect(resAppCarta.text).toContain('carta-buscador');
+        expect(resAppCarta.text).toContain('carta-categorias-filtros');
         expect(resAppCarta.text).toContain('carta-lista-productos');
         expect(resAppCarta.text).toContain('carta-donde-estamos');
         expect(resAppCarta.text).toContain('Dónde estamos');
@@ -112,6 +124,8 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
 
         expect(resCartaJs.status).toBe(200);
         expect(resCartaJs.text).toContain('/api/carta-publica/');
+        expect(resCartaJs.text).toContain('agruparProductosCartaPublica');
+        expect(resCartaJs.text).toContain('Agotado hoy');
         expect(resCartaJs.text).toContain('renderizarUbicacionCarta');
 
         expect(resConfigJs.status).toBe(200);
@@ -208,6 +222,16 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         expect(resAppJs.text).toContain('usuarioTienePermiso');
         expect(resAppJs.text).toContain('ordenarInsumosInventario');
         expect(resAppJs.text).toContain('siguienteOrdenTabla');
+        expect(resAppJs.text).toContain('calcularVueltoEfectivo');
+        expect(resAppJs.text).toContain('filtrarInsumosInventario');
+        expect(resAppJs.text).toContain('filtrarYOrdenarRecetas');
+        expect(resAppJs.text).toContain('ordenarRegistrosTrazabilidad');
+        expect(resAppJs.text).toContain('/api/alertas/');
+        expect(resAppJs.text).toContain('/api/alertas/marcar-leidas/');
+        expect(resAppJs.text).toContain('/api/insumos/sugerencia-reposicion/');
+        expect(resAppJs.text).toContain('/toggle-agotado/');
+        expect(resAppJs.text).toContain('/resumen-costo?limite=15');
+        expect(resAppJs.text).toContain('construirDatosGraficosReportes');
         expect(resAppJs.text).toContain('Cobro bloqueado: no hay carta cargada.');
         expect(resAppJs.text).not.toContain('extraerItemsDesdeTextoLista');
 

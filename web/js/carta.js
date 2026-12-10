@@ -1,10 +1,20 @@
-import { renderizarUbicacionCarta } from './logicaPwa.js';
+import {
+    ETIQUETAS_CARTA_OPCIONES,
+    agruparProductosCartaPublica,
+    esUrlImagenCartaSegura,
+    renderizarUbicacionCarta,
+} from './logicaPwa.js';
 
 const $ = (id) => document.getElementById(id);
+
+const MAPA_ETIQUETAS_CARTA = new Map(
+    ETIQUETAS_CARTA_OPCIONES.map((op) => [op.codigo, op.etiqueta])
+);
 
 const estadoCarta = {
     productos: [],
     filtro: '',
+    categoriaActiva: 'TODAS',
     cargando: false,
 };
 
@@ -91,24 +101,68 @@ const mostrarEstado = ({ cargando = false, error = '', vacioTitulo = '', vacioDe
     }
 };
 
+const renderizarFiltrosCategoria = (categoriasDisponibles = []) => {
+    const cont = $('carta-categorias-filtros');
+    if (!cont) return;
+    cont.innerHTML = '';
+
+    if (categoriasDisponibles.length <= 1) {
+        cont.hidden = true;
+        return;
+    }
+    cont.hidden = false;
+
+    const crearChip = (valor, texto) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const activa = estadoCarta.categoriaActiva === valor;
+        btn.className = `carta-publica-chip-cat${activa ? ' activa' : ''}`;
+        btn.textContent = texto;
+        btn.setAttribute('aria-pressed', activa ? 'true' : 'false');
+        btn.addEventListener('click', () => {
+            estadoCarta.categoriaActiva = valor;
+            renderizarProductos();
+        });
+        return btn;
+    };
+
+    cont.appendChild(crearChip('TODAS', 'Todas'));
+    for (const cat of categoriasDisponibles) {
+        cont.appendChild(crearChip(cat, cat));
+    }
+};
+
 const renderizarProductos = () => {
     const listaEl = $('carta-lista-productos');
     const cantidadEl = $('carta-cantidad');
     if (!listaEl) return;
 
-    const consulta = estadoCarta.filtro.trim().toLowerCase();
-    const filtrados = consulta
-        ? estadoCarta.productos.filter((prod) =>
-              String(prod.nombre || '')
-                  .toLowerCase()
-                  .includes(consulta)
-          )
-        : estadoCarta.productos;
+    const { categoriasDisponibles, grupos, totalFiltrados } = agruparProductosCartaPublica(
+        estadoCarta.productos,
+        {
+            consulta: estadoCarta.filtro,
+            categoria: estadoCarta.categoriaActiva,
+        }
+    );
+
+    if (
+        estadoCarta.categoriaActiva !== 'TODAS' &&
+        !categoriasDisponibles.includes(estadoCarta.categoriaActiva)
+    ) {
+        estadoCarta.categoriaActiva = 'TODAS';
+    }
+
+    renderizarFiltrosCategoria(categoriasDisponibles);
 
     if (cantidadEl) {
-        const total = filtrados.length;
+        const disponiblesActivos = grupos.reduce(
+            (acc, g) => acc + g.productos.filter((p) => !p.agotado_hoy).length,
+            0
+        );
         cantidadEl.textContent =
-            total === 1 ? '1 producto disponible' : `${total} productos disponibles`;
+            totalFiltrados === 1
+                ? `1 producto (${disponiblesActivos} disponible)`
+                : `${totalFiltrados} productos (${disponiblesActivos} disponibles)`;
     }
 
     listaEl.innerHTML = '';
@@ -121,9 +175,9 @@ const renderizarProductos = () => {
         return;
     }
 
-    if (filtrados.length === 0) {
+    if (totalFiltrados === 0) {
         mostrarEstado({
-            vacioTitulo: `No encontramos "${estadoCarta.filtro.trim()}".`,
+            vacioTitulo: `No encontramos "${estadoCarta.filtro.trim() || estadoCarta.categoriaActiva}".`,
             vacioDetalle: 'Probá con otro nombre o borrá la búsqueda para ver toda la carta.',
         });
         return;
@@ -131,21 +185,87 @@ const renderizarProductos = () => {
 
     mostrarEstado({});
 
-    for (const prod of filtrados) {
-        const li = document.createElement('li');
-        li.className = 'carta-publica-item';
+    for (const grupo of grupos) {
+        const grupoLi = document.createElement('li');
+        grupoLi.className = 'carta-publica-grupo';
 
-        const nombreSpan = document.createElement('span');
-        nombreSpan.className = 'carta-publica-item-nombre';
-        nombreSpan.textContent = String(prod.nombre || 'Producto');
+        const tituloGrupo = document.createElement('h2');
+        tituloGrupo.className = 'carta-publica-grupo-titulo';
+        tituloGrupo.textContent = grupo.categoria;
+        grupoLi.appendChild(tituloGrupo);
 
-        const precioSpan = document.createElement('span');
-        precioSpan.className = 'carta-publica-item-precio';
-        precioSpan.textContent = formatearPrecioArs(prod.precio_venta);
+        const subLista = document.createElement('ul');
+        subLista.className = 'carta-publica-grupo-lista';
 
-        li.appendChild(nombreSpan);
-        li.appendChild(precioSpan);
-        listaEl.appendChild(li);
+        for (const prod of grupo.productos) {
+            const li = document.createElement('li');
+            li.className = `carta-publica-item${prod.agotado_hoy ? ' agotado' : ''}`;
+
+            const cuerpoDiv = document.createElement('div');
+            cuerpoDiv.className = 'carta-publica-item-cuerpo';
+
+            if (esUrlImagenCartaSegura(prod.imagen_url)) {
+                const img = document.createElement('img');
+                img.className = 'carta-publica-item-img';
+                img.src = String(prod.imagen_url);
+                img.alt = '';
+                img.loading = 'lazy';
+                cuerpoDiv.appendChild(img);
+            }
+
+            const infoDiv = document.createElement('div');
+            infoDiv.className = 'carta-publica-item-info';
+
+            const tituloFila = document.createElement('div');
+            tituloFila.className = 'carta-publica-item-titulo-fila';
+
+            const nombreSpan = document.createElement('span');
+            nombreSpan.className = 'carta-publica-item-nombre';
+            nombreSpan.textContent = String(prod.nombre || 'Producto');
+            tituloFila.appendChild(nombreSpan);
+
+            if (prod.agotado_hoy) {
+                const badgeAgotado = document.createElement('span');
+                badgeAgotado.className = 'carta-publica-badge-agotado';
+                badgeAgotado.textContent = 'Agotado hoy';
+                tituloFila.appendChild(badgeAgotado);
+            }
+
+            infoDiv.appendChild(tituloFila);
+
+            if (prod.descripcion_corta) {
+                const descP = document.createElement('p');
+                descP.className = 'carta-publica-item-desc';
+                descP.textContent = String(prod.descripcion_corta);
+                infoDiv.appendChild(descP);
+            }
+
+            const etiquetas = Array.isArray(prod.etiquetas) ? prod.etiquetas : [];
+            if (etiquetas.length > 0) {
+                const tagsDiv = document.createElement('div');
+                tagsDiv.className = 'carta-publica-item-tags';
+                for (const cod of etiquetas) {
+                    const pill = document.createElement('span');
+                    pill.className = 'carta-publica-tag';
+                    pill.textContent = MAPA_ETIQUETAS_CARTA.get(cod) || String(cod);
+                    tagsDiv.appendChild(pill);
+                }
+                infoDiv.appendChild(tagsDiv);
+            }
+
+            cuerpoDiv.appendChild(infoDiv);
+
+            const precioSpan = document.createElement('span');
+            precioSpan.className = 'carta-publica-item-precio';
+            precioSpan.textContent = formatearPrecioArs(prod.precio_venta);
+
+            li.appendChild(cuerpoDiv);
+            li.appendChild(precioSpan);
+            subLista.appendChild(li);
+        }
+
+        grupoLi.appendChild(subLista);
+        listaEl.appendChild(grupoLi);
     }
 };
 
@@ -207,6 +327,11 @@ const cargarCartaPublica = async () => {
             id: p?.id,
             nombre: String(p?.nombre || ''),
             precio_venta: p?.precio_venta,
+            categoria: String(p?.categoria || ''),
+            descripcion_corta: String(p?.descripcion_corta || ''),
+            etiquetas: Array.isArray(p?.etiquetas) ? p.etiquetas : [],
+            imagen_url: String(p?.imagen_url || ''),
+            agotado_hoy: Boolean(p?.agotado_hoy),
         }));
 
         if ($('carta-ultima-consulta')) {
