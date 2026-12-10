@@ -118,7 +118,7 @@ npm start
 ```bash
 cd backend-node
 
-# Suite completa (32 suites, 321 tests)
+# Suite completa (32 suites, 324 tests)
 npm test
 # Con tabla de cobertura
 npm run test:coverage

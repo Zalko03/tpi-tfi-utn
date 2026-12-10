@@ -63,13 +63,13 @@ backend-django/
     │   ├── management/commands/
     │   │   ├── seed_demo.py          # Datos demo anonimizados e idempotentes (--video)
     │   │   └── seed_rendimiento.py   # Generador volumétrico (50.000 ventas para T3.4)
-    │   ├── migrations/               # 0001_initial .. 0003_movimientostock_insumo_stock_actual_and_more
-    │   ├── models.py                 # Proveedor, Insumo, Compra, ConfiguracionLocal, HistorialCondicionFiscal, MovimientoStock
+    │   ├── migrations/               # 0001_initial .. 0004_configuracionlocal_horarios_atencion_and_more
+    │   ├── models.py                 # Proveedor, Insumo, Compra, ConfiguracionLocal (+ contacto público), HistorialCondicionFiscal, MovimientoStock
     │   ├── serializers.py
-    │   ├── services.py               # Conversión de unidades, prorrateo, IVA fiscal, stock, reposición y notificaciones a Node
-    │   ├── urls.py                   # /api/proveedores/, /api/insumos/, /api/compras/, /api/configuracion-fiscal/*
-    │   ├── views.py                  # Incluye /sugerencia-reposicion/, /stock-bajo/, /movimientos-stock/
-    │   └── tests/                    # Incluye test_unit_sugerencia_reposicion.py y test_api_sugerencia_reposicion.py
+    │   ├── services.py               # Conversión de unidades, prorrateo, IVA fiscal, stock, reposición, contacto público y notificaciones a Node
+    │   ├── urls.py                   # /api/proveedores/, /api/insumos/, /api/compras/, /api/configuracion-fiscal/*, /api/configuracion-local/contacto/
+    │   ├── views.py                  # Incluye /sugerencia-reposicion/, /stock-bajo/, /movimientos-stock/, ConfiguracionContactoLocalView
+    │   └── tests/                    # Incluye test_unit_sugerencia_reposicion.py, test_api_sugerencia_reposicion.py y test_api_contacto_local.py
     ├── recetas/                      # Productos, recetas, costeo, precio sugerido, toggle agotado y carta pública
     │   ├── migrations/               # 0001_initial .. 0004_producto_agotado_hoy_producto_categoria_and_more
     │   ├── models.py                 # Producto (+ campos carta pública y agotado_hoy), RecetaItem, PrecioCompetencia
@@ -109,7 +109,7 @@ backend-django/
 |---|---|
 | **Salud** | `GET /health/`, `GET /api/health/`, `GET /api/health/profundo/` |
 | **Autenticación, Alertas y Personal** | `POST /api/auth/token/`, `POST /api/auth/token/refresh/`, `POST /api/auth/logout/`, `POST /api/auth/cambiar-clave/`, `POST /api/auth/olvide-clave/`, `GET/POST /api/auth/demo/`, `GET /api/alertas/`, `POST /api/alertas/marcar-leidas/`, `CRUD /api/usuarios/`, `POST /api/usuarios/:id/ajustar-permisos/`, `GET /api/usuarios/auditoria/` |
-| **Insumos, Compras, Stock y Fiscal** | `CRUD /api/proveedores/`, `CRUD /api/insumos/`, `POST /api/insumos/:id/ajustar-stock/`, `GET /api/insumos/stock-bajo/`, `GET /api/insumos/sugerencia-reposicion/`, `GET /api/insumos/movimientos-stock/`, `GET /api/insumos/movimientos/`, `CRUD /api/compras/`, `POST /api/compras/confirmar-importacion/`, `GET/PUT/PATCH /api/configuracion-fiscal/`, `GET /api/configuracion-fiscal/estado/`, `GET /api/configuracion-fiscal/historial/` |
+| **Insumos, Compras, Stock y Fiscal** | `CRUD /api/proveedores/`, `CRUD /api/insumos/`, `POST /api/insumos/:id/ajustar-stock/`, `GET /api/insumos/stock-bajo/`, `GET /api/insumos/sugerencia-reposicion/`, `GET /api/insumos/movimientos-stock/`, `GET /api/insumos/movimientos/`, `CRUD /api/compras/`, `POST /api/compras/confirmar-importacion/`, `GET/PUT/PATCH /api/configuracion-fiscal/`, `GET /api/configuracion-fiscal/estado/`, `GET /api/configuracion-fiscal/historial/`, `GET/PUT/PATCH /api/configuracion-local/contacto/` |
 | **Recetas, Sugerido y Carta** | `CRUD /api/productos/`, `GET /api/productos/:id/precio-sugerido/`, `POST /api/productos/:id/toggle-agotado/`, `POST /api/productos/recalcular/`, `CRUD /api/recetas-items/`, `CRUD /api/precios-competencia/`, `GET /api/carta-publica/` |
 | **Caja y Ventas** | `CRUD /api/caja/turnos/`, `POST /api/caja/turnos/:id/cerrar/`, `CRUD /api/caja/movimientos/`, `CRUD /api/ventas/`, `POST /api/ventas/:id/anular/`, `GET /api/ventas/ganancia-diaria/`, `GET /api/ventas/ranking-productos/`, `GET/POST /api/ventas/punto-equilibrio/`, `GET /api/ventas/reporte-por-producto/` |
 

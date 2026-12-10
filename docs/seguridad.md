@@ -141,7 +141,8 @@ flowchart TD
 | `/api/recetas/` | `POST`/`PUT` | `recetas.crear` / `recetas.editar` | Modificación de fórmulas |
 | `/api/productos/:id/costo/`| `GET` | `recetas.ver_costos` | Protege desglose de costos y márgenes |
 | `/api/productos/:id/toggle-agotado/` | `POST` | `recetas.editar` o `ventas.cobrar_ticket` | Alterna disponibilidad diaria (`agotado_hoy`) desde Recetas o POS |
-| `/api/carta-publica/` | `GET` | `AllowAny` (público) | Solo productos activos (`id`, `nombre`, `precio_venta`, `categoria`, `descripcion_corta`, `etiquetas`, `imagen_url` validada para CSP y `agotado_hoy`) con `CartaPublicaRateThrottle`; jamás expone costos ni recetas |
+| `/api/carta-publica/` | `GET` | `AllowAny` (público) | Solo productos activos (`id`, `nombre`, `precio_venta`, `categoria`, `descripcion_corta`, `etiquetas`, `imagen_url` validada para CSP y `agotado_hoy`) y `contacto_local` con `CartaPublicaRateThrottle`; jamás expone costos ni recetas |
+| `/api/configuracion-local/contacto/` | `GET`/`PUT`/`PATCH` | `EsDuenio` | Exclusivo Dueño; normaliza y valida WhatsApp (8..15 dígitos) e Instagram (`instagram.com`) públicos |
 | `/api/alertas/` | `GET` | `IsAuthenticated` | Filtra alertas persistidas según rol/permiso del destinatario (`STOCK`, `COSTOS`, `PERSONAL`) |
 | `/api/alertas/marcar-leidas/` | `POST` | `IsAuthenticated` | Registra estado de lectura individual en `AlertaLeida` para el usuario autenticado |
 | `/api/usuarios/` | `CRUD` | `personal.*` | Exclusivo Dueño |

@@ -2581,3 +2581,20 @@ Cómo probarlo:
 - `git check-ignore -v docs/SUGERENCIAS_MEJORAS.md`
 - `$env:USE_SQLITE="True"; $env:DEMO_ACCESO_RAPIDO="false"; backend-django/.venv/Scripts/python.exe -m pytest backend-django/apps/usuarios/tests/unit/test_unit_alertas_services.py backend-django/apps/usuarios/tests/api/test_api_alertas.py backend-django/apps/insumos/tests/unit/test_unit_sugerencia_reposicion.py backend-django/apps/insumos/tests/api/test_api_sugerencia_reposicion.py backend-django/apps/recetas/tests/unit/test_unit_carta_y_notificacion_receta.py backend-django/apps/recetas/tests/api/test_api_carta_enriquecida_y_notificaciones.py backend-django/apps/recetas/tests/api/test_api_carta_publica.py -v` (20 passed)
 - `npm --prefix backend-node test` (32 suites / 321 tests passed)
+
+---
+
+## 10/12 — Mejora 4.3: Datos de atención y contacto en BD + carrito transcripto a WhatsApp en Carta Digital
+Rama: `feature/mejoras-operativas-carta-reportes`.
+Qué se hizo y por qué:
+- **Backend Django (`apps/insumos/`, `apps/recetas/views.py`):** se agregaron `horarios_atencion`, `whatsapp_numero` e `instagram_url` en `ConfiguracionLocal` (migración `insumos/0004`), normalizadores estrictos en `services.py` (8..15 dígitos para WhatsApp; `@usuario` o URL `instagram.com` para Instagram), endpoints `GET`/`PUT`/`PATCH /api/configuracion-local/contacto/` protegidos por `EsDuenio` (`ConfiguracionContactoLocalView`) y exposición pública `contacto_local` dentro de `GET /api/carta-publica/`.
+- **Panel del Dueño (`web/index.html`, `web/js/app.js`):** tarjeta *"Datos de atención y contacto (Carta Digital)"* en `#vista-configuracion` con `#form-contacto-local` sincronizado vía `cargarContactoLocal()` / `guardarContactoLocal()`.
+- **Carta Digital Pública (`web/carta.html`, `web/js/carta.js`, `web/js/logicaPwa.js`, `web/css/estilos.css`):**
+  - Tarjeta `#carta-contacto-local` debajo del mapa con horarios, botón de chat a WhatsApp y enlace a Instagram (se oculta lo que esté vacío).
+  - Carrito persistido en `sessionStorage` (`sapori_carta_carrito`) con controles `−/+` bloqueados en `agotado_hoy`, recálculo en centavos enteros, sincronización de precios al actualizar y barra fija `#carta-barra-carrito`.
+  - Modal `#modal-pedido-carta` con validación obligatoria de **Nombre** y **Dirección**, campos opcionales separados **Aclaración del pedido** (*Para el local (quien prepara tu pedido)*) e **Indicaciones para la entrega** (*Para el delivery · Para agilizar y que sea más rápida la entrega*), botón **"Pedir por WhatsApp"** (`https://wa.me/<numero>?text=...` sin API y sin impactar stock/caja) y botón temporal **"Copiar pedido"** para pruebas.
+- **Sugerencias internas y documentación (`docs/{SUGERENCIAS_MEJORAS,CONNECTIONS,ARCHITECTURE,seguridad,MATRIZ_HU,bitacora}.md`, `backend-django/README.md`, `backend-node/README.md`, `web/README.md`):** se comentó `4.3` en `SUGERENCIAS_MEJORAS.md` (local ignorado), se registró `4.4` para el selector futuro de modalidad (*Retiro en mostrador* / *Consumo en el local*) y `4.5` para retirar *"Copiar pedido"* tras pruebas.
+Cómo probarlo:
+- `node --check web/js/logicaPwa.js; node --check web/js/app.js; node --check web/js/carta.js; node --check web/js/config.js`
+- `$env:USE_SQLITE="True"; $env:DEMO_ACCESO_RAPIDO="false"; backend-django/.venv/Scripts/python.exe -m pytest backend-django/apps/insumos/tests/api/test_api_contacto_local.py backend-django/apps/insumos/tests/api/test_api_condicion_fiscal.py backend-django/apps/recetas/tests/api/test_api_carta_publica.py backend-django/apps/recetas/tests/api/test_api_carta_enriquecida_y_notificaciones.py -v` (13 passed)
+- `npm --prefix backend-node test` (32 suites / 324 tests passed)
