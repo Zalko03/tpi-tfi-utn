@@ -1,10 +1,11 @@
 """Servicios de lógica de negocio para conversión de unidades, costeo de insumos, compras y condición fiscal."""
 
 import logging
-from decimal import ROUND_HALF_UP, Decimal
+from datetime import timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Prefetch
+from django.db.models import F, Prefetch, Sum
 from django.utils import timezone
 
 from apps.comun.notificaciones_node import notificar_evento_node
@@ -288,6 +289,7 @@ def registrar_compra_y_actualizar_costo(
     alicuota: Decimal = Decimal("21.00"),
     costear_con_iva: bool | None = None,
     fecha=None,
+    notificar_node: bool = True,
 ):
     """
     Persiste una Compra, actualiza el costo_unitario vigente y stock_actual del Insumo,
@@ -378,6 +380,16 @@ def registrar_compra_y_actualizar_costo(
     compra._productos_recalculados = productos_recalculados
     compra._costear_con_iva_aplicado = costear_con_iva_aplicado
     compra._aviso_fiscal = aviso_fiscal
+
+    if notificar_node and productos_recalculados:
+        motivo_evento = f"Compra manual de {insumo_bloqueado.nombre}"
+        prods_snapshot = list(productos_recalculados)
+        transaction.on_commit(
+            lambda prods=prods_snapshot, mot=motivo_evento: notificar_costos_recalculados_a_node(
+                prods, motivo=mot
+            )
+        )
+
     return compra
 
 
@@ -493,6 +505,7 @@ def registrar_lote_compras_importacion(
             iva_incluido=iva_incluido,
             alicuota=alicuota,
             costear_con_iva=costear_con_iva_aplicado,
+            notificar_node=False,
         )
 
         productos_recalculados.extend(getattr(compra, "_productos_recalculados", []))
@@ -800,9 +813,124 @@ def construir_payload_stock_bajo(insumo) -> dict:
     }
 
 
+def notificar_costos_recalculados_a_node(
+    productos_recalculados: list[dict],
+    motivo: str = "Actualización de costos",
+) -> None:
+    """
+    Envía a backend-node el evento 'costos.recalculados' (generando historial + emisión
+    Socket.IO 'costo.actualizado') y persiste AlertaSistema cuando algún margen cae debajo
+    de su objetivo (2.5 y 2.6).
+    """
+    if not productos_recalculados:
+        return
+
+    try:
+        from apps.usuarios.services import registrar_alerta_sistema
+    except ImportError:
+        registrar_alerta_sistema = None
+
+    productos_payload = []
+    for p in productos_recalculados:
+        margen_nuevo_raw = p.get("margen_nuevo", "0")
+        margen_obj_raw = p.get("margen_objetivo", "0.3000")
+        productos_payload.append(
+            {
+                "productoId": p["producto_id"],
+                "insumoId": p.get("insumo_id"),
+                "nombre": p["nombre"],
+                "costoAnterior": p["costo_anterior"],
+                "costoNuevo": p["costo_nuevo"],
+                "margenNuevo": margen_nuevo_raw,
+                "margenObjetivo": margen_obj_raw,
+                "costoManoObra": p["costo_mano_obra"],
+                "costoDescartables": p["costo_descartables"],
+                "desgloseInsumos": [
+                    {
+                        "insumoId": d["insumo_id"],
+                        "nombre": d["nombre"],
+                        "cantidad": d["cantidad"],
+                        "unidad": d["unidad"],
+                        "costoUnitario": d["costo_unitario"],
+                        "costoLinea": d["costo_linea"],
+                    }
+                    for d in (p.get("desglose_insumos") or [])
+                ],
+            }
+        )
+
+        if registrar_alerta_sistema is not None:
+            try:
+                margen_nuevo_dec = Decimal(str(margen_nuevo_raw))
+                margen_obj_dec = Decimal(str(margen_obj_raw or "0.3000"))
+                if margen_nuevo_dec < margen_obj_dec:
+                    margen_pct = (margen_nuevo_dec * Decimal("100")).quantize(
+                        Decimal("0.1"), rounding=ROUND_HALF_UP
+                    )
+                    registrar_alerta_sistema(
+                        tipo="MARGEN_BAJO",
+                        titulo=f"Margen bajo: {p['nombre']}",
+                        detalle=(
+                            f"Costo ${p['costo_anterior']} → ${p['costo_nuevo']} "
+                            f"· Margen: {margen_pct}% ({motivo})"
+                        ),
+                        nivel="peligro",
+                        destinatario="COSTOS",
+                        referencia_tipo="producto",
+                        referencia_id=p["producto_id"],
+                        datos={
+                            "productoId": p["producto_id"],
+                            "costoAnterior": p["costo_anterior"],
+                            "costoNuevo": p["costo_nuevo"],
+                            "margenNuevo": str(margen_nuevo_raw),
+                            "margenObjetivo": str(margen_obj_raw),
+                        },
+                    )
+            except (InvalidOperation, ValueError, TypeError):
+                pass
+
+    payload = {
+        "motivo": motivo,
+        "productosRecalculados": productos_payload,
+    }
+    try:
+        notificar_evento_node("costos.recalculados", payload)
+    except Exception:
+        logger.exception("Error inesperado al notificar costos recalculados a backend-node")
+
+
 def notificar_stock_bajo_alertas(alertas: list[dict]) -> None:
-    """Notifica a backend-node las alertas de stock bajo fuera de la transacción (best-effort)."""
+    """
+    Notifica a backend-node las alertas de stock bajo fuera de la transacción (best-effort)
+    y persiste cada alerta en AlertaSistema para consulta al iniciar sesión (2.6).
+    """
+    try:
+        from apps.usuarios.services import registrar_alerta_sistema
+    except ImportError:
+        registrar_alerta_sistema = None
+
     for alerta in alertas or []:
+        if registrar_alerta_sistema is not None:
+            try:
+                stock_dec = Decimal(str(alerta.get("stockActual", "0")))
+                es_agotado = stock_dec <= Decimal("0")
+            except (InvalidOperation, ValueError, TypeError):
+                es_agotado = False
+            nombre_ins = alerta.get("nombre") or "Insumo"
+            unidad = alerta.get("unidadBase") or ""
+            registrar_alerta_sistema(
+                tipo="STOCK_AGOTADO" if es_agotado else "STOCK_BAJO",
+                titulo=f"{'Stock agotado' if es_agotado else 'Stock bajo'}: {nombre_ins}",
+                detalle=(
+                    f"Disponible: {alerta.get('stockActual', '0')} {unidad} "
+                    f"(mínimo {alerta.get('stockMinimo', '0')} {unidad})"
+                ).strip(),
+                nivel="peligro" if es_agotado else "advertencia",
+                destinatario="STOCK",
+                referencia_tipo="insumo",
+                referencia_id=alerta.get("insumoId"),
+                datos=dict(alerta),
+            )
         try:
             notificar_evento_node("stock.bajo", alerta)
         except Exception:
@@ -810,6 +938,119 @@ def notificar_stock_bajo_alertas(alertas: list[dict]) -> None:
                 "Error inesperado al notificar stock.bajo para insumo #%s",
                 alerta.get("insumoId"),
             )
+
+
+def generar_sugerencia_reposicion(
+    dias_analisis: int = 14,
+    dias_cobertura: int = 7,
+) -> dict:
+    """
+    Calcula la lista sugerida de compras combinando insumos por debajo del stock mínimo
+    con el consumo promedio diario de los últimos `dias_analisis` días (3.1).
+    """
+    from apps.insumos.models import Compra, Insumo, MovimientoStock
+
+    if not isinstance(dias_analisis, int) or dias_analisis < 1 or dias_analisis > 90:
+        raise ValueError("Los días de análisis deben estar entre 1 y 90.")
+    if not isinstance(dias_cobertura, int) or dias_cobertura < 1 or dias_cobertura > 60:
+        raise ValueError("Los días de cobertura deben estar entre 1 y 60.")
+
+    insumos_bajos = list(
+        Insumo.objects.filter(
+            estado_activo=True,
+            stock_minimo__gt=Decimal("0"),
+            stock_actual__lt=F("stock_minimo"),
+        ).order_by("nombre")
+    )
+
+    if not insumos_bajos:
+        return {
+            "dias_analisis": dias_analisis,
+            "dias_cobertura": dias_cobertura,
+            "total_insumos": 0,
+            "costo_total_estimado": "0.00",
+            "items": [],
+        }
+
+    insumo_ids = [ins.id for ins in insumos_bajos]
+    desde = timezone.now() - timedelta(days=dias_analisis)
+
+    consumos_rows = (
+        MovimientoStock.objects.filter(
+            insumo_id__in=insumo_ids,
+            tipo="EGRESO",
+            subtipo="VENTA_RECETA",
+            fecha__gte=desde,
+        )
+        .values("insumo_id")
+        .annotate(total=Sum("cantidad_base"))
+    )
+    consumo_por_insumo = {
+        row["insumo_id"]: (row["total"] or Decimal("0")) for row in consumos_rows
+    }
+
+    compras_recientes = (
+        Compra.objects.filter(insumo_id__in=insumo_ids)
+        .select_related("proveedor")
+        .order_by("insumo_id", "-fecha", "-id")
+    )
+    ultimo_proveedor_por_insumo: dict[int, str] = {}
+    for compra in compras_recientes:
+        if compra.insumo_id not in ultimo_proveedor_por_insumo:
+            ultimo_proveedor_por_insumo[compra.insumo_id] = compra.proveedor.nombre
+
+    items = []
+    costo_total_estimado = Decimal("0.00")
+    dias_analisis_dec = Decimal(str(dias_analisis))
+    dias_cobertura_dec = Decimal(str(dias_cobertura))
+
+    for ins in insumos_bajos:
+        consumo_periodo = consumo_por_insumo.get(ins.id, Decimal("0.0000"))
+        consumo_diario = (consumo_periodo / dias_analisis_dec).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        )
+        demanda_cobertura = consumo_diario * dias_cobertura_dec
+        stock_objetivo = max(ins.stock_minimo, demanda_cobertura).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        )
+        cantidad_sugerida = max(Decimal("0.0000"), stock_objetivo - ins.stock_actual).quantize(
+            Decimal("0.0001"), rounding=ROUND_HALF_UP
+        )
+        costo_estimado = (cantidad_sugerida * ins.costo_unitario).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        costo_total_estimado += costo_estimado
+
+        nivel = "agotado" if ins.stock_actual <= Decimal("0") else "bajo"
+        items.append(
+            {
+                "insumo_id": ins.id,
+                "nombre": ins.nombre,
+                "unidad_base": ins.unidad_base,
+                "nivel": nivel,
+                "stock_actual": str(ins.stock_actual),
+                "stock_minimo": str(ins.stock_minimo),
+                "consumo_periodo": str(consumo_periodo.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)),
+                "consumo_diario_promedio": str(consumo_diario),
+                "stock_objetivo": str(stock_objetivo),
+                "cantidad_sugerida": str(cantidad_sugerida),
+                "costo_unitario": str(ins.costo_unitario),
+                "costo_estimado": str(costo_estimado),
+                "ultimo_proveedor": ultimo_proveedor_por_insumo.get(ins.id, ""),
+            }
+        )
+
+    items.sort(key=lambda it: (0 if it["nivel"] == "agotado" else 1, it["nombre"].lower()))
+
+    return {
+        "dias_analisis": dias_analisis,
+        "dias_cobertura": dias_cobertura,
+        "total_insumos": len(items),
+        "costo_total_estimado": str(
+            costo_total_estimado.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        ),
+        "items": items,
+    }
 
 
 def descontar_stock_por_venta(venta, items_venta: list, usuario=None) -> list[dict]:

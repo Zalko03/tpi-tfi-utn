@@ -322,6 +322,7 @@ def _asegurar_insumos_y_compras() -> dict[str, Insumo]:
                 unidad=unidad,
                 envio=envio,
                 iva_incluido=True,
+                notificar_node=False,
             )
 
     _asegurar_stock_inicial(insumos_dict, stock_inicial_por_insumo)

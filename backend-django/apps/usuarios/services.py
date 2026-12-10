@@ -26,7 +26,13 @@ from apps.usuarios.constantes import (
     ROLES_CHOICES,
 )
 from apps.usuarios.exceptions import ErrorReglaNegocio, ErrorSupervivenciaDuenio
-from apps.usuarios.models import PedidoRestablecimientoClave, PerfilUsuario, RegistroAuditoria
+from apps.usuarios.models import (
+    AlertaLeida,
+    AlertaSistema,
+    PedidoRestablecimientoClave,
+    PerfilUsuario,
+    RegistroAuditoria,
+)
 from apps.usuarios.tokens import (
     CustomTokenObtainPairSerializer,
     construir_datos_usuario_login,
@@ -546,3 +552,135 @@ def solicitar_restablecimiento_clave(username: str) -> None:
         accion="PEDIDO_RESTABLECIMIENTO",
         detalles={"username": usuario.username, "origen": "login"},
     )
+    registrar_alerta_sistema(
+        tipo="PEDIDO_CLAVE",
+        titulo=f"Pedido de nueva clave: @{usuario.username}",
+        detalle="Solícitó restablecer su contraseña desde el login. Atendelo en Equipo & Permisos.",
+        nivel="advertencia",
+        destinatario="PERSONAL",
+        referencia_tipo="usuario",
+        referencia_id=usuario.id,
+        datos={"username": usuario.username},
+    )
+
+
+# --- Bandeja persistente de alertas del sistema (2.6) ---
+
+TIPOS_ALERTA_VALIDOS = {"STOCK_BAJO", "STOCK_AGOTADO", "MARGEN_BAJO", "PEDIDO_CLAVE"}
+NIVELES_ALERTA_VALIDOS = {"info", "advertencia", "peligro"}
+DESTINATARIOS_ALERTA_VALIDOS = {"STOCK", "COSTOS", "PERSONAL"}
+
+
+def registrar_alerta_sistema(
+    *,
+    tipo: str,
+    titulo: str,
+    detalle: str = "",
+    nivel: str = "advertencia",
+    destinatario: str = "STOCK",
+    referencia_tipo: str = "",
+    referencia_id: Optional[int] = None,
+    datos: Optional[Dict[str, Any]] = None,
+) -> Optional[AlertaSistema]:
+    """
+    Persiste una alerta importante para la bandeja del sistema (2.6).
+    Nunca debe interrumpir una operación comercial si falla el guardado.
+    """
+    if (
+        tipo not in TIPOS_ALERTA_VALIDOS
+        or nivel not in NIVELES_ALERTA_VALIDOS
+        or destinatario not in DESTINATARIOS_ALERTA_VALIDOS
+    ):
+        return None
+    try:
+        return AlertaSistema.objects.create(
+            tipo=tipo,
+            nivel=nivel,
+            destinatario=destinatario,
+            titulo=str(titulo or "")[:180],
+            detalle=str(detalle or "")[:300],
+            referencia_tipo=str(referencia_tipo or "")[:40],
+            referencia_id=referencia_id,
+            datos=datos if isinstance(datos, dict) else {},
+        )
+    except Exception:
+        logger.exception("No se pudo registrar AlertaSistema (%s)", tipo)
+        return None
+
+
+def destinatarios_visibles_para_usuario(usuario: Any) -> set[str]:
+    """Determina qué audiencias de alertas puede ver un usuario según su rol y permisos."""
+    if usuario is None or not getattr(usuario, "is_authenticated", False) or not usuario.is_active:
+        return set()
+    if getattr(usuario, "is_superuser", False):
+        return set(DESTINATARIOS_ALERTA_VALIDOS)
+
+    perfil = getattr(usuario, "perfil", None)
+    if perfil is None:
+        return set()
+
+    destinatarios: set[str] = set()
+    if perfil.rol in (ROL_DUENIO, ROL_ENCARGADO):
+        destinatarios.add("STOCK")
+    if perfil.rol == ROL_DUENIO:
+        destinatarios.add("PERSONAL")
+    if perfil.tiene_permiso("recetas.ver_costos"):
+        destinatarios.add("COSTOS")
+    return destinatarios
+
+
+def listar_alertas_para_usuario(
+    usuario: Any,
+    *,
+    solo_no_leidas: bool = False,
+    limite: int = 30,
+) -> Dict[str, Any]:
+    """Lista alertas visibles para el usuario indicando cuáles fueron leídas y el total sin leer."""
+    destinatarios = destinatarios_visibles_para_usuario(usuario)
+    if not destinatarios:
+        return {"datos": [], "no_leidas": 0}
+
+    limite_seguro = max(1, min(int(limite or 30), 100))
+    qs_base = AlertaSistema.objects.filter(destinatario__in=destinatarios)
+    ids_leidas = set(
+        AlertaLeida.objects.filter(usuario=usuario, alerta__destinatario__in=destinatarios).values_list(
+            "alerta_id", flat=True
+        )
+    )
+    no_leidas = qs_base.exclude(id__in=ids_leidas).count()
+
+    qs_resultado = qs_base.exclude(id__in=ids_leidas) if solo_no_leidas else qs_base
+    alertas = list(qs_resultado.order_by("-creada_en", "-id")[:limite_seguro])
+    for alerta in alertas:
+        alerta.leida = alerta.id in ids_leidas
+
+    return {"datos": alertas, "no_leidas": no_leidas}
+
+
+@transaction.atomic
+def marcar_alertas_leidas(
+    usuario: Any,
+    alerta_ids: Optional[list[int]] = None,
+) -> int:
+    """Marca como leídas para `usuario` las alertas visibles indicadas (o todas si no se filtran)."""
+    destinatarios = destinatarios_visibles_para_usuario(usuario)
+    if not destinatarios:
+        return 0
+
+    qs = AlertaSistema.objects.filter(destinatario__in=destinatarios)
+    if alerta_ids:
+        ids_limpios = [int(aid) for aid in alerta_ids if str(aid).isdigit()]
+        if not ids_limpios:
+            return 0
+        qs = qs.filter(id__in=ids_limpios)
+
+    ya_leidas = set(
+        AlertaLeida.objects.filter(usuario=usuario).values_list("alerta_id", flat=True)
+    )
+    pendientes_ids = list(qs.exclude(id__in=ya_leidas).values_list("id", flat=True))
+    if not pendientes_ids:
+        return 0
+
+    objetos = [AlertaLeida(alerta_id=aid, usuario=usuario) for aid in pendientes_ids]
+    AlertaLeida.objects.bulk_create(objetos, ignore_conflicts=True)
+    return len(objetos)

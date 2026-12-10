@@ -70,6 +70,32 @@ class Producto(models.Model):
         default=50,
         verbose_name="Múltiplo de redondeo para precio sugerido ($)",
     )
+    categoria = models.CharField(
+        max_length=60,
+        blank=True,
+        default="",
+        verbose_name="Categoría en carta",
+    )
+    descripcion_corta = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        verbose_name="Descripción corta para carta",
+    )
+    etiquetas = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name="Etiquetas dietarias",
+    )
+    imagen_url = models.TextField(
+        blank=True,
+        default="",
+        verbose_name="Imagen opcional (ruta local o data URL WebP)",
+    )
+    agotado_hoy = models.BooleanField(
+        default=False,
+        verbose_name="Agotado temporalmente hoy",
+    )
     estado_activo = models.BooleanField(
         default=True,
         verbose_name="Estado activo",

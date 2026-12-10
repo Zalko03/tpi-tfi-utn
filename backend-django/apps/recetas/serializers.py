@@ -15,13 +15,22 @@ from apps.recetas.services import (
 class CartaPublicaProductoSerializer(serializers.ModelSerializer):
     """
     Serializador público de solo lectura para la carta digital por QR (HU15).
-    Declara exclusivamente id, nombre y precio_venta para no exponer jamás costos ni recetas.
+    Expone únicamente campos públicos de carta (sin costos, márgenes ni recetas).
     """
 
     class Meta:
         model = Producto
-        fields = ["id", "nombre", "precio_venta"]
-        read_only_fields = ["id", "nombre", "precio_venta"]
+        fields = [
+            "id",
+            "nombre",
+            "precio_venta",
+            "categoria",
+            "descripcion_corta",
+            "etiquetas",
+            "imagen_url",
+            "agotado_hoy",
+        ]
+        read_only_fields = fields
 
 
 class RecetaItemSerializer(serializers.ModelSerializer):
@@ -120,6 +129,11 @@ class ProductoSerializer(serializers.ModelSerializer):
             "sugerencia_precio",
             "precios_competencia",
             "receta_items",
+            "categoria",
+            "descripcion_corta",
+            "etiquetas",
+            "imagen_url",
+            "agotado_hoy",
             "estado_activo",
             "creado_en",
             "actualizado_en",
@@ -175,6 +189,42 @@ class ProductoSerializer(serializers.ModelSerializer):
         if int(value) not in MULTIPLOS_REDONDEO_PERMITIDOS:
             raise serializers.ValidationError("El múltiplo de redondeo debe ser $50 o $100.")
         return int(value)
+
+    def validate_categoria(self, value):
+        return str(value or "").strip()[:60]
+
+    def validate_descripcion_corta(self, value):
+        return str(value or "").strip()[:200]
+
+    def validate_etiquetas(self, value):
+        if value in (None, ""):
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Las etiquetas deben enviarse como una lista.")
+        limpias = []
+        for etiqueta in value:
+            texto = str(etiqueta or "").strip()
+            if texto and texto not in limpias:
+                limpias.append(texto[:30])
+            if len(limpias) >= 6:
+                break
+        return limpias
+
+    def validate_imagen_url(self, value):
+        limpia = str(value or "").strip()
+        if not limpia:
+            return ""
+        if len(limpia) > 200000:
+            raise serializers.ValidationError("La imagen supera el tamaño permitido para la carta.")
+        es_ruta_local = limpia.startswith("/") and not limpia.startswith("//")
+        es_data_url = limpia.lower().startswith(
+            ("data:image/webp;base64,", "data:image/png;base64,", "data:image/jpeg;base64,", "data:image/jpg;base64,")
+        )
+        if not (es_ruta_local or es_data_url):
+            raise serializers.ValidationError(
+                "La imagen debe ser una ruta local (/...) o una imagen embebida WebP/PNG/JPEG."
+            )
+        return limpia
 
     def create(self, validated_data):
         producto = super().create(validated_data)

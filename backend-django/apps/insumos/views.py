@@ -21,6 +21,7 @@ from apps.insumos.serializers import (
 from apps.insumos.services import (
     actualizar_condicion_fiscal,
     ajustar_stock_insumo,
+    generar_sugerencia_reposicion,
     listar_historial_condicion_fiscal,
     listar_insumos_stock_bajo,
     listar_movimientos_stock_reales,
@@ -82,6 +83,7 @@ class InsumoViewSet(viewsets.ModelViewSet):
             "movimientos",
             "movimientos_stock",
             "stock_bajo",
+            "sugerencia_reposicion",
         ):
             return [TienePermiso("insumos.ver")()]
         elif self.action == "create":
@@ -129,6 +131,25 @@ class InsumoViewSet(viewsets.ModelViewSet):
         insumos = list(listar_insumos_stock_bajo())
         datos = InsumoSerializer(insumos, many=True).data
         return Response({"datos": datos, "total": len(datos)}, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=["get"], url_path="sugerencia-reposicion")
+    def sugerencia_reposicion(self, request):
+        """Calcula una lista sugerida de compras según stock mínimo y consumo reciente (3.1)."""
+        try:
+            dias_analisis = int(request.query_params.get("dias_analisis", 14))
+            dias_cobertura = int(request.query_params.get("dias_cobertura", 7))
+        except (TypeError, ValueError) as exc:
+            raise serializers.ValidationError("Los días de análisis y cobertura deben ser números enteros.") from exc
+
+        try:
+            resultado = generar_sugerencia_reposicion(
+                dias_analisis=dias_analisis,
+                dias_cobertura=dias_cobertura,
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+        return Response(resultado, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=["get"], url_path="movimientos-stock")
     def movimientos_stock(self, request):
