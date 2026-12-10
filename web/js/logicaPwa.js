@@ -5119,3 +5119,270 @@ export const generarSvgEvolucionCostos = (historial = []) => {
     `;
 };
 
+// ── Datos de contacto y carrito WhatsApp de la Carta Digital (4.3) ───────────
+
+/**
+ * Normaliza un número de WhatsApp dejando solo dígitos (entre 8 y 15).
+ * Devuelve '' si no cumple el rango mínimo.
+ */
+export const normalizarNumeroWhatsappCarta = (valor = '') => {
+    const digitos = String(valor || '').replace(/\D+/g, '');
+    if (digitos.length < 8 || digitos.length > 15) {
+        return '';
+    }
+    return digitos;
+};
+
+/**
+ * Normaliza un usuario `@cafe` o URL HTTPS de Instagram; devuelve '' si no es válido.
+ */
+export const normalizarUrlInstagramCarta = (valor = '') => {
+    const limpio = String(valor || '').trim();
+    if (!limpio) return '';
+    const sinArroba = limpio.startsWith('@') ? limpio.slice(1) : limpio;
+    if (/^[A-Za-z0-9._]{1,30}$/.test(sinArroba)) {
+        return `https://www.instagram.com/${sinArroba}/`;
+    }
+    const coincidencia = limpio.match(
+        /^https:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9._]{1,30})(?:\/.*)?$/i
+    );
+    if (coincidencia) {
+        return `https://www.instagram.com/${coincidencia[1]}/`;
+    }
+    return '';
+};
+
+/**
+ * Resuelve horarios, WhatsApp e Instagram priorizando lo persistido en BD (/api/carta-publica/)
+ * con respaldo opcional desde `window.__SAPORI_CONFIG__.contactoLocal`.
+ */
+export const resolverContactoCartaPublica = (contactoApi = null, configGlobal = null) => {
+    const fallback = configGlobal?.contactoLocal || {};
+    const api = contactoApi || {};
+
+    const horariosAtencion = String(
+        api.horarios_atencion || fallback.horariosAtencion || ''
+    ).trim();
+    const whatsappNumero = normalizarNumeroWhatsappCarta(
+        api.whatsapp_numero || fallback.whatsappNumero || ''
+    );
+    const instagramUrl = normalizarUrlInstagramCarta(
+        api.instagram_url || fallback.instagramUrl || ''
+    );
+
+    const whatsappChatUrl = whatsappNumero ? `https://wa.me/${whatsappNumero}` : '';
+    const tieneContacto = Boolean(horariosAtencion || whatsappChatUrl || instagramUrl);
+
+    return {
+        horariosAtencion,
+        whatsappNumero,
+        whatsappChatUrl,
+        instagramUrl,
+        tieneContacto,
+    };
+};
+
+/**
+ * Agrega, suma o resta unidades de un producto disponible en el carrito de la carta pública.
+ * No permite agregar productos marcados como agotados (`agotado_hoy === true`).
+ */
+export const agregarAlCarritoCarta = (carritoActual = [], producto, delta = 1) => {
+    if (!producto || producto.id === undefined || producto.id === null) {
+        return Array.isArray(carritoActual) ? [...carritoActual] : [];
+    }
+    const lista = Array.isArray(carritoActual) ? carritoActual : [];
+    const deltaNum = Math.trunc(Number(delta) || 0);
+    if (deltaNum === 0) return [...lista];
+
+    const idProd = Number(producto.id);
+    const indice = lista.findIndex((item) => Number(item.id) === idProd);
+
+    if (indice === -1) {
+        if (deltaNum < 0 || Boolean(producto.agotado_hoy)) {
+            return [...lista];
+        }
+        return [
+            ...lista,
+            {
+                id: idProd,
+                nombre: String(producto.nombre || 'Producto'),
+                precioCentavos: convertirMontoACentavos(producto.precio_venta ?? producto.precioCentavos ?? 0),
+                cantidad: deltaNum,
+            },
+        ];
+    }
+
+    if (deltaNum > 0 && Boolean(producto.agotado_hoy)) {
+        return [...lista];
+    }
+
+    const nuevaCantidad = (Number(lista[indice].cantidad) || 0) + deltaNum;
+    if (nuevaCantidad <= 0) {
+        return lista.filter((item) => Number(item.id) !== idProd);
+    }
+
+    return lista.map((item) =>
+        Number(item.id) === idProd
+            ? {
+                  ...item,
+                  nombre: String(producto.nombre || item.nombre || 'Producto'),
+                  precioCentavos: convertirMontoACentavos(
+                      producto.precio_venta ?? item.precioCentavos ?? 0
+                  ),
+                  cantidad: nuevaCantidad,
+              }
+            : item
+    );
+};
+
+/**
+ * Sincroniza el carrito guardado con el catálogo actualizado (actualiza nombres/precios
+ * y retira productos eliminados o pasados a "Agotado hoy").
+ */
+export const sincronizarCarritoCartaConCatalogo = (carritoActual = [], productos = []) => {
+    const listaCarrito = Array.isArray(carritoActual) ? carritoActual : [];
+    const listaProductos = Array.isArray(productos) ? productos : [];
+    if (listaCarrito.length === 0) {
+        return { carrito: [], quitados: [] };
+    }
+
+    const mapa = new Map(listaProductos.map((p) => [Number(p?.id), p]));
+    const carrito = [];
+    const quitados = [];
+
+    for (const item of listaCarrito) {
+        const prod = mapa.get(Number(item?.id));
+        if (!prod || Boolean(prod.agotado_hoy)) {
+            quitados.push(String(item?.nombre || prod?.nombre || 'Producto'));
+            continue;
+        }
+        const cant = Math.max(1, Math.trunc(Number(item.cantidad) || 1));
+        carrito.push({
+            id: Number(prod.id),
+            nombre: String(prod.nombre || 'Producto'),
+            precioCentavos: convertirMontoACentavos(prod.precio_venta),
+            cantidad: cant,
+        });
+    }
+
+    return { carrito, quitados };
+};
+
+/**
+ * Calcula cantidad total y monto en centavos enteros del carrito de la carta pública.
+ */
+export const calcularResumenCarritoCarta = (carrito = []) => {
+    const lista = Array.isArray(carrito) ? carrito : [];
+    let cantidadTotal = 0;
+    let totalCentavos = 0;
+
+    for (const item of lista) {
+        const cant = Math.max(0, Math.trunc(Number(item?.cantidad) || 0));
+        const unitCentavos = Math.max(0, Math.trunc(Number(item?.precioCentavos) || 0));
+        cantidadTotal += cant;
+        totalCentavos += unitCentavos * cant;
+    }
+
+    return {
+        cantidadTotal,
+        totalCentavos,
+        totalDecimal: formatearCentavosADecimal(totalCentavos),
+    };
+};
+
+/**
+ * Valida el formulario de pedido de la carta pública (4.3):
+ * Nombre y Dirección obligatorios; Aclaración del pedido (local) e Indicaciones (delivery) opcionales.
+ */
+export const validarFormularioPedidoCarta = ({
+    nombre = '',
+    direccion = '',
+    aclaracionPedido = '',
+    indicacionesEntrega = '',
+} = {}) => {
+    const nombreLimpio = String(nombre || '').trim();
+    const direccionLimpia = String(direccion || '').trim();
+    const aclaracionLimpia = String(aclaracionPedido || '').trim();
+    const indicacionesLimpias = String(indicacionesEntrega || '').trim();
+
+    const errores = {};
+    if (!nombreLimpio) {
+        errores.nombre = 'Ingresá tu nombre para armar el pedido.';
+    }
+    if (!direccionLimpia) {
+        errores.direccion = 'Ingresá la dirección de entrega.';
+    }
+
+    return {
+        valido: Object.keys(errores).length === 0,
+        errores,
+        datos: {
+            nombre: nombreLimpio,
+            direccion: direccionLimpia,
+            aclaracionPedido: aclaracionLimpia,
+            indicacionesEntrega: indicacionesLimpias,
+        },
+    };
+};
+
+/**
+ * Transcribe en texto plano el carrito y los datos de entrega para enviar por WhatsApp
+ * sin depender de la API de WhatsApp Business (4.3).
+ */
+export const construirTextoPedidoWhatsappCarta = ({
+    carrito = [],
+    nombre = '',
+    direccion = '',
+    aclaracionPedido = '',
+    indicacionesEntrega = '',
+} = {}) => {
+    const lista = Array.isArray(carrito) ? carrito : [];
+    if (lista.length === 0) return '';
+
+    const { totalCentavos } = calcularResumenCarritoCarta(lista);
+    const lineas = ['Hola! Quiero hacer el siguiente pedido desde la Carta Digital:', ''];
+
+    for (const item of lista) {
+        const cant = Math.max(1, Math.trunc(Number(item?.cantidad) || 1));
+        const subCentavos = Math.max(0, Math.trunc(Number(item?.precioCentavos) || 0)) * cant;
+        lineas.push(
+            `• ${cant}x ${String(item?.nombre || 'Producto')} — ${formatearPesosDesdeCentavos(subCentavos)}`
+        );
+    }
+
+    lineas.push('');
+    lineas.push(`Total estimado: ${formatearPesosDesdeCentavos(totalCentavos)}`);
+
+    const validacion = validarFormularioPedidoCarta({
+        nombre,
+        direccion,
+        aclaracionPedido,
+        indicacionesEntrega,
+    });
+    if (validacion.datos.nombre) {
+        lineas.push(`Nombre: ${validacion.datos.nombre}`);
+    }
+    if (validacion.datos.direccion) {
+        lineas.push(`Dirección: ${validacion.datos.direccion}`);
+    }
+    if (validacion.datos.aclaracionPedido) {
+        lineas.push(`Aclaración del pedido (local): ${validacion.datos.aclaracionPedido}`);
+    }
+    if (validacion.datos.indicacionesEntrega) {
+        lineas.push(`Indicaciones para la entrega (delivery): ${validacion.datos.indicacionesEntrega}`);
+    }
+
+    return lineas.join('\n');
+};
+
+/**
+ * Construye el enlace oficial `https://wa.me/<numero>?text=...` con el pedido transcripto.
+ */
+export const construirUrlPedidoWhatsappCarta = (numeroWhatsapp = '', textoPedido = '') => {
+    const numero = normalizarNumeroWhatsappCarta(numeroWhatsapp);
+    const texto = String(textoPedido || '').trim();
+    if (!numero || !texto) return '';
+    return `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+};
+
+

@@ -4995,3 +4995,282 @@ textarea:focus {
         grid-template-columns: 1fr;
     }
 }
+
+/* ============================================================
+   CONTACTO LOCAL, CARRITO PÚBLICO Y PEDIDO POR WHATSAPP (4.3)
+   ============================================================ */
+
+.form-contacto-local {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.carta-publica-body.carta-con-carrito {
+    padding-bottom: 5.5rem;
+}
+
+.carta-publica-item-accion {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 0.45rem;
+    flex-shrink: 0;
+}
+
+.carta-cantidad-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: var(--color-canvas);
+    border: 1px solid var(--color-borde-suave);
+    border-radius: 999px;
+    padding: 0.15rem 0.3rem;
+}
+
+.carta-btn-cant {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 1px solid var(--color-borde-suave);
+    background: var(--color-blanco);
+    color: var(--texto-color);
+    font-weight: 700;
+    font-size: 0.95rem;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.carta-btn-cant:hover:not(:disabled) {
+    border-color: var(--color-ambar);
+    color: var(--color-ambar);
+}
+
+.carta-btn-cant:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.carta-cant-valor {
+    min-width: 1.35rem;
+    text-align: center;
+    font-family: var(--fuente-mono);
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--texto-color);
+}
+
+.carta-publica-contacto {
+    background: var(--color-blanco);
+    border: 1px solid var(--color-borde-suave);
+    border-radius: var(--radio-lg);
+    padding: 1.1rem 1.15rem;
+    box-shadow: var(--sombra-card);
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.carta-publica-contacto-horarios {
+    margin: 0.3rem 0 0;
+    font-size: 0.92rem;
+    color: var(--texto-secundario);
+    line-height: 1.45;
+}
+
+.carta-publica-contacto-acciones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+}
+
+.carta-publica-btn-contacto {
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.carta-barra-carrito {
+    position: fixed;
+    left: 50%;
+    bottom: 0.85rem;
+    transform: translateX(-50%);
+    width: min(680px, calc(100vw - 1.5rem));
+    background: #1A120E;
+    color: #FFFFFF;
+    border-radius: var(--radio-lg);
+    padding: 0.8rem 1.05rem;
+    box-shadow: 0 12px 30px rgba(26, 18, 14, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    z-index: 900;
+}
+
+.carta-barra-carrito[hidden],
+.carta-modal-overlay[hidden],
+.carta-pedido-feedback[hidden],
+.carta-publica-contacto[hidden],
+.carta-publica-contacto-horarios[hidden],
+.carta-publica-btn-contacto[hidden] {
+    display: none;
+}
+
+.carta-barra-carrito-info {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+}
+
+.carta-barra-carrito-cant {
+    font-size: 0.78rem;
+    color: rgba(255, 255, 255, 0.78);
+}
+
+.carta-barra-carrito-total {
+    font-family: var(--fuente-mono);
+    font-size: 1.08rem;
+    color: #F6C892;
+}
+
+.carta-modal-pedido {
+    max-width: 560px;
+    width: min(94vw, 560px);
+    max-height: 90vh;
+    overflow-y: auto;
+}
+
+.carta-pedido-lista-cabecera {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.5rem;
+    font-size: 0.86rem;
+}
+
+.carta-pedido-items {
+    list-style: none;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    border: 1px solid var(--color-borde-suave);
+    border-radius: var(--radio-md);
+    background: var(--color-canvas);
+    max-height: 210px;
+    overflow-y: auto;
+}
+
+.carta-pedido-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 0.85rem;
+    border-bottom: 1px solid var(--color-borde-suave);
+}
+
+.carta-pedido-item:last-child {
+    border-bottom: none;
+}
+
+.carta-pedido-item-info {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.carta-pedido-item-sub {
+    font-size: 0.78rem;
+    color: var(--texto-secundario);
+}
+
+.carta-pedido-item-vacio {
+    padding: 0.9rem;
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--texto-mutado);
+}
+
+.carta-pedido-total-fila {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: var(--radio-md);
+    background: #FFFDF7;
+    border: 1px solid var(--color-borde-suave);
+    margin-bottom: 0.9rem;
+    font-size: 0.92rem;
+}
+
+.carta-pedido-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.carta-campo-cabecera {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.carta-campo-nota {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--texto-secundario);
+}
+
+.carta-campo-nota-delivery {
+    color: var(--color-ambar);
+}
+
+.marca-obligatorio {
+    color: var(--color-peligro-hover);
+}
+
+.carta-pedido-form textarea {
+    width: 100%;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid var(--color-borde-suave);
+    border-radius: var(--radio-sm);
+    font-family: inherit;
+    font-size: 0.9rem;
+    resize: vertical;
+}
+
+.carta-pedido-feedback {
+    margin: 0;
+    padding: 0.55rem 0.75rem;
+    border-radius: var(--radio-sm);
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.carta-pedido-feedback.error {
+    background: rgba(155, 44, 44, 0.1);
+    color: var(--color-peligro-hover);
+}
+
+.carta-pedido-feedback.exito {
+    background: rgba(46, 107, 71, 0.12);
+    color: #24573A;
+}
+
+.carta-pedido-acciones {
+    margin-top: 0.25rem;
+}
+
+@media (max-width: 480px) {
+    .carta-publica-contacto-acciones .carta-publica-btn-contacto {
+        width: 100%;
+    }
+}

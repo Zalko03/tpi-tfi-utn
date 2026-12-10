@@ -39,6 +39,15 @@ import {
     generarSvgMediosPago,
     agruparProductosCartaPublica,
     esUrlImagenCartaSegura,
+    normalizarNumeroWhatsappCarta,
+    normalizarUrlInstagramCarta,
+    resolverContactoCartaPublica,
+    agregarAlCarritoCarta,
+    sincronizarCarritoCartaConCatalogo,
+    calcularResumenCarritoCarta,
+    validarFormularioPedidoCarta,
+    construirTextoPedidoWhatsappCarta,
+    construirUrlPedidoWhatsappCarta,
     crearFetchConSesion,
     CLAVE_COLA_VENTAS_RECHAZADAS,
     CLAVE_SONIDOS_SILENCIADOS,
@@ -3385,5 +3394,102 @@ describe('Sugerencia de reposición, Carta enriquecida y Gráficos SVG (3.1, 4.1
         expect(svg).toContain('<svg');
         expect(svg).toContain('<polyline');
         expect(svg).toContain('01/12');
+    });
+});
+
+describe('Contacto local y Carrito transcripto a WhatsApp en Carta Digital (4.3)', () => {
+    test('normalizarNumeroWhatsappCarta, normalizarUrlInstagramCarta y resolverContactoCartaPublica validan y combinan origen', () => {
+        expect(normalizarNumeroWhatsappCarta('+54 9 3777 55-1234')).toBe('5493777551234');
+        expect(normalizarNumeroWhatsappCarta('123')).toBe('');
+
+        expect(normalizarUrlInstagramCarta('@sapori_cafe')).toBe('https://www.instagram.com/sapori_cafe/');
+        expect(normalizarUrlInstagramCarta('https://instagram.com/sapori.cafe/')).toBe(
+            'https://www.instagram.com/sapori.cafe/'
+        );
+        expect(normalizarUrlInstagramCarta('https://externo.com/otro')).toBe('');
+
+        const resuelto = resolverContactoCartaPublica(
+            {
+                horarios_atencion: 'Lun a Sab 08:00 a 21:00',
+                whatsapp_numero: '+54 9 3777 55-1234',
+                instagram_url: '@sapori_cafe',
+            },
+            null
+        );
+        expect(resuelto).toEqual({
+            horariosAtencion: 'Lun a Sab 08:00 a 21:00',
+            whatsappNumero: '5493777551234',
+            whatsappChatUrl: 'https://wa.me/5493777551234',
+            instagramUrl: 'https://www.instagram.com/sapori_cafe/',
+            tieneContacto: true,
+        });
+        expect(resolverContactoCartaPublica({}, {}).tieneContacto).toBe(false);
+    });
+
+    test('carrito de carta bloquea agotados, sincroniza precios y calcula total exacto en centavos', () => {
+        const flatWhite = { id: 1, nombre: 'Flat White', precio_venta: '3800.00', agotado_hoy: false };
+        const cookieAgotada = { id: 2, nombre: 'Cookie', precio_venta: '1500.00', agotado_hoy: true };
+
+        let carrito = agregarAlCarritoCarta([], cookieAgotada, 1);
+        expect(carrito).toEqual([]);
+
+        carrito = agregarAlCarritoCarta(carrito, flatWhite, 2);
+        expect(calcularResumenCarritoCarta(carrito)).toEqual({
+            cantidadTotal: 2,
+            totalCentavos: 760000,
+            totalDecimal: '7600.00',
+        });
+
+        // Sincroniza ante cambio de precio o marcado como agotado
+        const sync = sincronizarCarritoCartaConCatalogo(carrito, [
+            { id: 1, nombre: 'Flat White', precio_venta: '4000.00', agotado_hoy: false },
+        ]);
+        expect(sync.quitados).toEqual([]);
+        expect(calcularResumenCarritoCarta(sync.carrito).totalDecimal).toBe('8000.00');
+
+        const syncAgotado = sincronizarCarritoCartaConCatalogo(sync.carrito, [
+            { id: 1, nombre: 'Flat White', precio_venta: '4000.00', agotado_hoy: true },
+        ]);
+        expect(syncAgotado.carrito).toEqual([]);
+        expect(syncAgotado.quitados).toEqual(['Flat White']);
+    });
+
+    test('validarFormularioPedidoCarta exige Nombre y Dirección, y construye texto/URL wa.me separando aclaración e indicaciones', () => {
+        const invalido = validarFormularioPedidoCarta({ nombre: '  ', direccion: '' });
+        expect(invalido.valido).toBe(false);
+        expect(invalido.errores.nombre).toBeTruthy();
+        expect(invalido.errores.direccion).toBeTruthy();
+
+        const valido = validarFormularioPedidoCarta({
+            nombre: 'Lucas',
+            direccion: 'San Martín 1234',
+            aclaracionPedido: 'Sin azúcar',
+            indicacionesEntrega: 'Portón negro, tocar timbre 2B',
+        });
+        expect(valido.valido).toBe(true);
+
+        const texto = construirTextoPedidoWhatsappCarta({
+            carrito: [{ id: 1, nombre: 'Flat White', precioCentavos: 380000, cantidad: 2 }],
+            ...valido.datos,
+        });
+        expect(texto).toContain('• 2x Flat White');
+        expect(texto).toContain('Total estimado: $ 7.600,00');
+        expect(texto).toContain('Nombre: Lucas');
+        expect(texto).toContain('Dirección: San Martín 1234');
+        expect(texto).toContain('Aclaración del pedido (local): Sin azúcar');
+        expect(texto).toContain('Indicaciones para la entrega (delivery): Portón negro, tocar timbre 2B');
+
+        // Sin aclaración ni indicaciones opcionales omite sus líneas
+        const textoMinimo = construirTextoPedidoWhatsappCarta({
+            carrito: [{ id: 1, nombre: 'Flat White', precioCentavos: 380000, cantidad: 1 }],
+            nombre: 'Lucas',
+            direccion: 'San Martín 1234',
+        });
+        expect(textoMinimo).not.toContain('Aclaración del pedido');
+        expect(textoMinimo).not.toContain('Indicaciones para la entrega');
+
+        const urlWa = construirUrlPedidoWhatsappCarta('+54 9 3777 55-1234', texto);
+        expect(urlWa.startsWith('https://wa.me/5493777551234?text=')).toBe(true);
+        expect(construirUrlPedidoWhatsappCarta('', texto)).toBe('');
     });
 });

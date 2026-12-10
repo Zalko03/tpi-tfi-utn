@@ -38,6 +38,8 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         expect(res.text).toContain('Siempre queda un dueño activo');
         expect(res.text).toContain('vista-configuracion');
         expect(res.text).toContain('form-configuracion-fiscal');
+        expect(res.text).toContain('form-contacto-local');
+        expect(res.text).toContain('input-contacto-whatsapp');
         expect(res.text).toContain('aviso-condicion-fiscal-compras');
         expect(res.text).toContain('aviso-condicion-fiscal-recetas');
         expect(res.text).toContain('panel-sugerencia-competencia');
@@ -108,6 +110,13 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         expect(resAppCarta.text).toContain('Abrir en el mapa');
         expect(resAppCarta.text).toContain('(se abre en una pestaña nueva)');
         expect(resAppCarta.text).toContain('carta-ubicacion-iframe');
+        expect(resAppCarta.text).toContain('carta-contacto-local');
+        expect(resAppCarta.text).toContain('carta-barra-carrito');
+        expect(resAppCarta.text).toContain('modal-pedido-carta');
+        expect(resAppCarta.text).toContain('input-pedido-aclaracion');
+        expect(resAppCarta.text).toContain('input-pedido-indicaciones');
+        expect(resAppCarta.text).toContain('Para el local (quien prepara tu pedido)');
+        expect(resAppCarta.text).toContain('Para el delivery');
         expect(resAppCarta.text).toContain('referrerpolicy="strict-origin-when-cross-origin"');
         expect(resAppCarta.text).toContain('sandbox="allow-scripts allow-same-origin"');
         expect(resAppCarta.text).toContain('js/config.js');
@@ -125,6 +134,7 @@ describe('Integración: Cliente Mínimo PWA en /app (T3.6)', () => {
         expect(resCartaJs.status).toBe(200);
         expect(resCartaJs.text).toContain('/api/carta-publica/');
         expect(resCartaJs.text).toContain('agruparProductosCartaPublica');
+        expect(resCartaJs.text).toContain('construirUrlPedidoWhatsappCarta');
         expect(resCartaJs.text).toContain('Agotado hoy');
         expect(resCartaJs.text).toContain('renderizarUbicacionCarta');
 

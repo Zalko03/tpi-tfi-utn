@@ -5743,6 +5743,73 @@ export const cargarConfiguracionFiscal = async () => {
     } catch {
         // Fallback offline
     }
+
+    if (esDuenio) {
+        await cargarContactoLocal();
+    }
+};
+
+export const cargarContactoLocal = async () => {
+    if (!estadoApp.tokenJwt || !puedeConfigurarLocal(estadoApp.usuario)) return;
+    try {
+        const res = await fetchConSesion(
+            `${estadoApp.djangoUrl}/api/configuracion-local/contacto/`,
+            { headers: { 'Content-Type': 'application/json' } }
+        );
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        if ($('input-contacto-horarios')) {
+            $('input-contacto-horarios').value = data?.horarios_atencion || '';
+        }
+        if ($('input-contacto-whatsapp')) {
+            $('input-contacto-whatsapp').value = data?.whatsapp_numero || '';
+        }
+        if ($('input-contacto-instagram')) {
+            $('input-contacto-instagram').value = data?.instagram_url || '';
+        }
+    } catch {
+        // Fallback offline
+    }
+};
+
+const guardarContactoLocal = async () => {
+    if (!puedeConfigurarLocal(estadoApp.usuario)) return;
+    const horariosAtencion = ($('input-contacto-horarios')?.value || '').trim();
+    const whatsappNumero = ($('input-contacto-whatsapp')?.value || '').trim();
+    const instagramUrl = ($('input-contacto-instagram')?.value || '').trim();
+
+    try {
+        const res = await fetchConSesion(
+            `${estadoApp.djangoUrl}/api/configuracion-local/contacto/`,
+            {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    horarios_atencion: horariosAtencion,
+                    whatsapp_numero: whatsappNumero,
+                    instagram_url: instagramUrl,
+                }),
+            }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+            if ($('input-contacto-horarios')) {
+                $('input-contacto-horarios').value = data?.horarios_atencion || '';
+            }
+            if ($('input-contacto-whatsapp')) {
+                $('input-contacto-whatsapp').value = data?.whatsapp_numero || '';
+            }
+            if ($('input-contacto-instagram')) {
+                $('input-contacto-instagram').value = data?.instagram_url || '';
+            }
+            mostrarToast(data?.mensaje || 'Datos de contacto actualizados.', 'exito');
+        } else {
+            const msgApi = extraerMensajeErrorApi(data, data?.mensaje || '');
+            mostrarToast(mensajeErrorParaUsuario(res.status, msgApi), 'peligro');
+        }
+    } catch {
+        mostrarToast(mensajeErrorParaUsuario(0), 'peligro');
+    }
 };
 
 const guardarCondicionFiscal = async () => {
@@ -6719,10 +6786,15 @@ Flete y entrega a local: $4500`;
         });
     });
 
-    // 17b. Configuración fiscal del local (exclusivo Dueño)
+    // 17b. Configuración fiscal y datos de contacto del local (exclusivo Dueño)
     $('form-configuracion-fiscal')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         await conCargando($('btn-guardar-condicion-fiscal'), guardarCondicionFiscal);
+    });
+
+    $('form-contacto-local')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await conCargando($('btn-guardar-contacto-local'), guardarContactoLocal);
     });
 
     // 18. Recalcular toda la carta y Gestión de Productos / Recetas

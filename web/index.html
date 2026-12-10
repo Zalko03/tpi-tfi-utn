@@ -1598,6 +1598,52 @@ Envío: $2000</textarea>
                                 </table>
                             </div>
                         </div>
+
+                        <!-- Datos públicos de atención y contacto para la Carta Digital (4.3) -->
+                        <div class="tarjeta-panel-blanca">
+                            <div class="panel-cabecera-linea">
+                                <div>
+                                    <h3>Datos de atención y contacto (Carta Digital)</h3>
+                                    <p class="text-muted">Horarios, WhatsApp para pedidos por carta e Instagram visibles en <code>/carta.html</code>. Si un campo queda vacío, no se muestra al público.</p>
+                                </div>
+                            </div>
+                            <form id="form-contacto-local" class="form-contacto-local">
+                                <div class="campo-grupo">
+                                    <label for="input-contacto-horarios">Horarios de atención</label>
+                                    <input
+                                        id="input-contacto-horarios"
+                                        type="text"
+                                        maxlength="240"
+                                        placeholder="Ej. Lunes a Sábados de 08:00 a 21:00"
+                                    />
+                                </div>
+                                <div class="campos-dos-columnas">
+                                    <div class="campo-grupo">
+                                        <label for="input-contacto-whatsapp">WhatsApp para pedidos (con código de país, sin +)</label>
+                                        <input
+                                            id="input-contacto-whatsapp"
+                                            type="text"
+                                            maxlength="30"
+                                            placeholder="Ej. 5493777000000"
+                                        />
+                                    </div>
+                                    <div class="campo-grupo">
+                                        <label for="input-contacto-instagram">Instagram (@usuario o enlace)</label>
+                                        <input
+                                            id="input-contacto-instagram"
+                                            type="text"
+                                            maxlength="200"
+                                            placeholder="Ej. @mi_cafeteria o https://www.instagram.com/mi_cafeteria/"
+                                        />
+                                    </div>
+                                </div>
+                                <div class="fiscal-form-acciones">
+                                    <button type="submit" id="btn-guardar-contacto-local" class="btn-primario-comercial">
+                                        <span>Guardar datos de contacto</span>
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
                     </div>
                 </section>
 
