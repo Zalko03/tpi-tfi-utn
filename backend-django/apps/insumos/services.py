@@ -1,6 +1,7 @@
 """Servicios de lógica de negocio para conversión de unidades, costeo de insumos, compras y condición fiscal."""
 
 import logging
+import re
 from datetime import timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
@@ -235,6 +236,101 @@ def obtener_criterio_iva_vigente() -> dict:
             config.actualizado_por.username if (config and config.actualizado_por) else None
         ),
     }
+
+
+def normalizar_whatsapp_numero(valor: str) -> str:
+    """Normaliza un número de WhatsApp dejando solo dígitos (8..15) o vacío si no se configuró."""
+    bruto = str(valor or "").strip()
+    if not bruto:
+        return ""
+    digitos = re.sub(r"\D+", "", bruto)
+    if len(digitos) < 8 or len(digitos) > 15:
+        raise ValueError(
+            "Ingresá un número de WhatsApp válido con código de país (entre 8 y 15 dígitos)."
+        )
+    return digitos
+
+
+def normalizar_instagram_url(valor: str) -> str:
+    """Normaliza un usuario (`@cafe`) o URL oficial de Instagram; rechaza URLs inseguras o ajenas."""
+    limpio = str(valor or "").strip()
+    if not limpio:
+        return ""
+    sin_arroba = limpio[1:] if limpio.startswith("@") else limpio
+    if re.fullmatch(r"[A-Za-z0-9._]{1,30}", sin_arroba):
+        return f"https://www.instagram.com/{sin_arroba}/"
+    coincidencia = re.fullmatch(
+        r"https://(?:www\.)?instagram\.com/([A-Za-z0-9._]{1,30})(?:/.*)?",
+        limpio,
+        flags=re.IGNORECASE,
+    )
+    if coincidencia:
+        return f"https://www.instagram.com/{coincidencia.group(1)}/"
+    raise ValueError(
+        "Ingresá un usuario válido de Instagram (ej. @mi_cafeteria) o una URL https://www.instagram.com/..."
+    )
+
+
+def obtener_datos_contacto_local() -> dict:
+    """Devuelve horarios, WhatsApp e Instagram configurados para la Carta Digital Pública (4.3)."""
+    from apps.insumos.models import ConfiguracionLocal
+
+    config = ConfiguracionLocal.objects.order_by("id").first()
+    if not config:
+        return {
+            "horarios_atencion": "",
+            "whatsapp_numero": "",
+            "instagram_url": "",
+            "actualizado_en": None,
+        }
+    return {
+        "horarios_atencion": (config.horarios_atencion or "").strip(),
+        "whatsapp_numero": (config.whatsapp_numero or "").strip(),
+        "instagram_url": (config.instagram_url or "").strip(),
+        "actualizado_en": config.actualizado_en.isoformat() if config.actualizado_en else None,
+    }
+
+
+@transaction.atomic
+def actualizar_datos_contacto_local(
+    *,
+    horarios_atencion: str = "",
+    whatsapp_numero: str = "",
+    instagram_url: str = "",
+    usuario=None,
+) -> dict:
+    """Persiste horarios, WhatsApp e Instagram públicos en ConfiguracionLocal (exclusivo Dueño, 4.3)."""
+    from apps.insumos.models import ConfiguracionLocal
+
+    horarios_limpios = str(horarios_atencion or "").strip()[:240]
+    whatsapp_limpio = normalizar_whatsapp_numero(whatsapp_numero)
+    instagram_limpio = normalizar_instagram_url(instagram_url)
+
+    config = ConfiguracionLocal.objects.select_for_update().order_by("id").first()
+    if config is None:
+        config = ConfiguracionLocal.objects.create(
+            condicion_fiscal=CONDICION_NO_DECLARADA,
+            horarios_atencion=horarios_limpios,
+            whatsapp_numero=whatsapp_limpio,
+            instagram_url=instagram_limpio,
+            actualizado_por=usuario,
+        )
+    else:
+        config.horarios_atencion = horarios_limpios
+        config.whatsapp_numero = whatsapp_limpio
+        config.instagram_url = instagram_limpio
+        config.actualizado_por = usuario
+        config.save(
+            update_fields=[
+                "horarios_atencion",
+                "whatsapp_numero",
+                "instagram_url",
+                "actualizado_por",
+                "actualizado_en",
+            ]
+        )
+
+    return obtener_datos_contacto_local()
 
 
 def listar_historial_condicion_fiscal(limite: int = 20) -> list[dict]:

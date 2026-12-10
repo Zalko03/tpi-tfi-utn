@@ -9,7 +9,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.comun.throttling import CartaPublicaRateThrottle, RecalculoRateThrottle
-from apps.insumos.services import notificar_costos_recalculados_a_node, obtener_criterio_iva_vigente
+from apps.insumos.services import (
+    notificar_costos_recalculados_a_node,
+    obtener_criterio_iva_vigente,
+    obtener_datos_contacto_local,
+)
 from apps.recetas.models import PrecioCompetencia, RecetaItem
 from apps.recetas.serializers import (
     CartaPublicaProductoSerializer,
@@ -45,6 +49,7 @@ class CartaPublicaView(APIView):
             {
                 "datos": serializer.data,
                 "total": len(serializer.data),
+                "contacto_local": obtener_datos_contacto_local(),
             },
             status=status.HTTP_200_OK,
         )

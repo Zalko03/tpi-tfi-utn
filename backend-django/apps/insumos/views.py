@@ -12,6 +12,7 @@ from apps.insumos.models import Compra, Insumo, Proveedor
 from apps.insumos.serializers import (
     AjusteStockSerializer,
     CompraSerializer,
+    ConfiguracionContactoLocalSerializer,
     ConfiguracionFiscalActualizarSerializer,
     ConfirmarImportacionComprasSerializer,
     InsumoSerializer,
@@ -20,12 +21,14 @@ from apps.insumos.serializers import (
 )
 from apps.insumos.services import (
     actualizar_condicion_fiscal,
+    actualizar_datos_contacto_local,
     ajustar_stock_insumo,
     generar_sugerencia_reposicion,
     listar_historial_condicion_fiscal,
     listar_insumos_stock_bajo,
     listar_movimientos_stock_reales,
     obtener_criterio_iva_vigente,
+    obtener_datos_contacto_local,
     obtener_detalle_configuracion_fiscal,
     obtener_movimientos_stock_trazabilidad,
     registrar_lote_compras_importacion,
@@ -354,3 +357,43 @@ class ConfiguracionFiscalHistorialView(APIView):
     def get(self, request):
         datos = listar_historial_condicion_fiscal(limite=50)
         return Response({"datos": datos, "total": len(datos)}, status=status.HTTP_200_OK)
+
+
+class ConfiguracionContactoLocalView(APIView):
+    """
+    Gestión de datos de atención y contacto para la Carta Digital Pública (4.3).
+    Exclusivo para Dueño: GET y PUT/PATCH en /api/configuracion-local/contacto/.
+    """
+
+    permission_classes = [EsDuenio]
+
+    def get(self, request):
+        return Response(obtener_datos_contacto_local(), status=status.HTTP_200_OK)
+
+    def _actualizar(self, request):
+        serializer = ConfiguracionContactoLocalSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        datos = serializer.validated_data
+        try:
+            resultado = actualizar_datos_contacto_local(
+                horarios_atencion=datos.get("horarios_atencion", ""),
+                whatsapp_numero=datos.get("whatsapp_numero", ""),
+                instagram_url=datos.get("instagram_url", ""),
+                usuario=request.user,
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+        return Response(
+            {
+                "mensaje": "Datos de contacto y horarios guardados para la Carta Digital.",
+                **resultado,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def put(self, request):
+        return self._actualizar(request)
+
+    def patch(self, request):
+        return self._actualizar(request)
