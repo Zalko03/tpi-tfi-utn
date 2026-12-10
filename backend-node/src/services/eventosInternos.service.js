@@ -46,6 +46,7 @@ const procesarCostosRecalculados = async (datos = {}) => {
                 costoAnterior: prod.costoAnterior,
                 costoNuevo: prod.costoNuevo,
                 margenNuevo: prod.margenNuevo,
+                margenObjetivo: prod.margenObjetivo,
             })
         ) {
             emitidos += 1;
