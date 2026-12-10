@@ -2549,3 +2549,35 @@ Cómo probarlo:
 - `node --check web/js/logicaPwa.js; node --check web/js/app.js`
 - `npm --prefix backend-node test`
 - Abrir `http://localhost:3000/app/` (`Ctrl+Shift+R`) y probar: clic en "Ver receta", tarjetas del Monitor en Vivo y clics en las cabeceras de *Inventario Base de Insumos*.
+
+---
+
+## 07/12 — Implementación de mejoras seleccionadas (2.5, 2.6, 3.1, 4.1, 4.2, 5.2 y 5.3)
+Rama: `feature/mejoras-ui-inventario`.
+Qué se hizo y por qué:
+- **2.5 Recálculo en tiempo real desde compras manuales y recetas (`backend-django/apps/insumos/services.py`, `backend-django/apps/recetas/{services,views}.py`, `backend-node/src/services/eventosInternos.service.js`):** se extrajo `notificar_costos_recalculados_a_node` y se invocó vía `transaction.on_commit` en `registrar_compra_y_actualizar_costo(..., notificar_node=True)` (con `False` en importación por lote/seed) y mediante `actualizar_y_notificar_costo_producto` en `RecetaItemViewSet` y `ProductoViewSet.perform_update`. De este modo las caídas de margen debajo del objetivo impactan de inmediato en `costo.actualizado` y en la campanita.
+- **2.6 Bandeja persistente de alertas importantes (`backend-django/apps/usuarios/{models,services,serializers,views,urls}.py`, `web/js/app.js`):** se crearon los modelos `AlertaSistema` y `AlertaLeida` (migración `usuarios/0004`) para persistir alertas `STOCK_BAJO`, `STOCK_AGOTADO`, `MARGEN_BAJO` y `PEDIDO_CLAVE`, junto con `GET /api/alertas/` y `POST /api/alertas/marcar-leidas/` filtrados por rol/permiso del usuario y lectura individual por usuario. En el cliente web se cargan al iniciar sesión y se marcan leídas desde `#btn-limpiar-notificaciones`.
+- **3.1 Lista de compras sugerida automática (`backend-django/apps/insumos/{services,views}.py`, `web/{index.html,css/estilos.css,js/logicaPwa.js,js/app.js}`):** se implementó `generar_sugerencia_reposicion` y `GET /api/insumos/sugerencia-reposicion/` combinando insumos debajo del mínimo con el consumo promedio de `MovimientoStock` y el último proveedor registrado, más modal configurable en Inventario Base y `formatearPedidoReposicionWhatsapp` para copiar el pedido al portapapeles.
+- **4.1 y 4.2 Carta Digital Pública enriquecida y toggle "Agotado hoy" (`backend-django/apps/recetas/{models,serializers,views}.py`, `web/{carta.html,index.html,css/estilos.css,js/carta.js,js/logicaPwa.js,js/app.js}`):** se sumaron `categoria`, `descripcion_corta`, `etiquetas`, `imagen_url` (validada para admitir únicamente rutas locales `/...` o `data:image/` compatibles con CSP `img-src 'self' data:`) y `agotado_hoy` (migración `recetas/0004`), agrupando por categoría y filtros en `web/carta.html`, más `POST /api/productos/:id/toggle-agotado/` accesible con `recetas.editar` o `ventas.cobrar_ticket` desde Recetas y POS.
+- **5.2 Gráficos visuales offline en Reportes & Finanzas (`web/{index.html,css/estilos.css,js/logicaPwa.js,js/app.js}`):** se agregaron gráficos SVG/HTML sin dependencias externas (`construirDatosGraficosReportes`, `generarSvgBarrasDiarias`, `generarSvgMediosPago`, `generarSvgFranjasHorarias`) con cálculo en centavos enteros excluyendo ventas `ANULADA`.
+- **5.3 Historial visual de costos por producto en Recetas (`backend-node/src/controllers/productoResumen.controller.js`, `web/{index.html,css/estilos.css,js/logicaPwa.js,js/app.js}`):** `?limite=` configurable (`1..50`, default `15`) en `GET /api/productos/:id/resumen-costo`, gráfico SVG cronológico (`generarSvgEvolucionCostos`), variación porcentual (`formatearVariacionCostoPct`) y tabla de últimos recálculos dentro de `#panel-desglose-receta`.
+- **Documentación (`README.md`, `backend-django/README.md`, `backend-node/README.md`, `web/README.md`, `docs/{CONNECTIONS,ARCHITECTURE,seguridad,integracion,MATRIZ_HU,bitacora}.md`):** se comentaron como implementados los puntos `2.5`, `2.6`, `3.1`, `4.1`, `4.2`, `5.2` y `5.3` en `docs/SUGERENCIAS_MEJORAS.md` (archivo interno local agregado luego a `.gitignore`) sin modificar `5.4`, y se actualizaron READMEs por módulo, matriz de seguridad/HUs, flujos de integración, mapa de conexiones y arquitectura.
+Cómo probarlo:
+- `node --check web/js/logicaPwa.js; node --check web/js/app.js; node --check web/js/carta.js`
+- `npm --prefix backend-node test` (31 suites / 317 tests passed en esa fecha)
+- `$env:USE_SQLITE="True"; $env:DEMO_ACCESO_RAPIDO="false"; backend-django/.venv/Scripts/python.exe -m pytest backend-django/apps/usuarios/tests/api/test_api_alertas.py backend-django/apps/insumos/tests/api/test_api_sugerencia_reposicion.py backend-django/apps/recetas/tests/api/test_api_carta_enriquecida_y_notificaciones.py backend-django/apps/recetas/tests/api/test_api_carta_publica.py -v` (11 passed)
+
+---
+
+## 10/12 — Revisión de documentación, `.gitignore` y ampliación de tests
+Rama: `feature/mejoras-ui-inventario`.
+Qué se hizo y por qué:
+- **Exclusión en `.gitignore`:** se agregaron `docs/SUGERENCIAS_MEJORAS.md` y `docs/sugerencias_mejoras.md` en la sección de notas internas para que no se versionen en GitHub.
+- **Revisión documental:** se corrigieron los destinatarios válidos de `GET /api/alertas/` en `docs/seguridad.md` (`STOCK`, `COSTOS`, `PERSONAL`), se actualizaron las cifras y árbol de suites en `backend-django/README.md` y `backend-node/README.md` y se verificó sincronización contra el código vigente.
+- **Nuevos tests:**
+  - Django unitarios (`backend-django`): `apps/usuarios/tests/unit/test_unit_alertas_services.py` (destinatarios por rol/permiso/estado, truncado/validación e idempotencia al marcar leídas), `apps/insumos/tests/unit/test_unit_sugerencia_reposicion.py` (stock negativo, consumo cero, proveedor más reciente y rangos inválidos) y `apps/recetas/tests/unit/test_unit_carta_y_notificacion_receta.py` (normalización de etiquetas, validación CSP de `imagen_url`, recálculo sin cambios silencioso y permiso 403 en `toggle-agotado`).
+  - Node/PWA (`backend-node`): `tests/unit/productoResumen.unit.test.js` (`?limite=` por defecto `15`, máximo `50` y `404`), más nuevos casos en `tests/integration/clientePwa.integration.test.js` y `tests/integration/eventosInternos.integration.test.js` (propagación de `margenObjetivo` y `alertaMargenBajo`).
+Cómo probarlo:
+- `git check-ignore -v docs/SUGERENCIAS_MEJORAS.md`
+- `$env:USE_SQLITE="True"; $env:DEMO_ACCESO_RAPIDO="false"; backend-django/.venv/Scripts/python.exe -m pytest backend-django/apps/usuarios/tests/unit/test_unit_alertas_services.py backend-django/apps/usuarios/tests/api/test_api_alertas.py backend-django/apps/insumos/tests/unit/test_unit_sugerencia_reposicion.py backend-django/apps/insumos/tests/api/test_api_sugerencia_reposicion.py backend-django/apps/recetas/tests/unit/test_unit_carta_y_notificacion_receta.py backend-django/apps/recetas/tests/api/test_api_carta_enriquecida_y_notificaciones.py backend-django/apps/recetas/tests/api/test_api_carta_publica.py -v` (20 passed)
+- `npm --prefix backend-node test` (32 suites / 321 tests passed)

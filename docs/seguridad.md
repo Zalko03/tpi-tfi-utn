@@ -135,18 +135,22 @@ flowchart TD
 | `/api/caja/movimientos/` | `POST` | `caja.registrar_movimiento` | Solo sobre turnos `ABIERTO` (400 si está cerrado); sin `caja.gestionar_turnos_ajenos` solo en turno propio (403 en turno ajeno) |
 | `/api/caja/movimientos/:id/` | `PATCH`/`DELETE` | `caja.gestionar_turnos_ajenos` | Cajero sin permiso recibe 403 |
 | `/api/insumos/` | `POST`/`PUT` | `insumos.crear` / `insumos.editar` | CRUD operativo |
+| `/api/insumos/sugerencia-reposicion/` | `GET` | `insumos.ver` | Cálculo automático de compra sugerida según mínimos y consumo |
 | `/api/compras/` | `POST` | `compras.registrar` | Alta de facturas y prorrateo |
 | `/api/compras/confirmar-importacion/` | `POST` | `compras.registrar` | Registro atómico de compras aprobadas por revisión humana |
 | `/api/recetas/` | `POST`/`PUT` | `recetas.crear` / `recetas.editar` | Modificación de fórmulas |
 | `/api/productos/:id/costo/`| `GET` | `recetas.ver_costos` | Protege desglose de costos y márgenes |
-| `/api/carta-publica/` | `GET` | `AllowAny` (público) | Solo productos activos (`id`, `nombre`, `precio_venta`) con `CartaPublicaRateThrottle`; jamás expone costos ni recetas |
+| `/api/productos/:id/toggle-agotado/` | `POST` | `recetas.editar` o `ventas.cobrar_ticket` | Alterna disponibilidad diaria (`agotado_hoy`) desde Recetas o POS |
+| `/api/carta-publica/` | `GET` | `AllowAny` (público) | Solo productos activos (`id`, `nombre`, `precio_venta`, `categoria`, `descripcion_corta`, `etiquetas`, `imagen_url` validada para CSP y `agotado_hoy`) con `CartaPublicaRateThrottle`; jamás expone costos ni recetas |
+| `/api/alertas/` | `GET` | `IsAuthenticated` | Filtra alertas persistidas según rol/permiso del destinatario (`STOCK`, `COSTOS`, `PERSONAL`) |
+| `/api/alertas/marcar-leidas/` | `POST` | `IsAuthenticated` | Registra estado de lectura individual en `AlertaLeida` para el usuario autenticado |
 | `/api/usuarios/` | `CRUD` | `personal.*` | Exclusivo Dueño |
 
 ### 5.2 Backend Node (Consultas y Tiempo Real)
 
 | Endpoint / Evento Socket.IO | Método / Evento | Verificación Requerida |
 |---|---|---|
-| `/api/productos/:id/resumen-costo` | `GET` | Requiere token válido y permiso `recetas.ver_costos` |
+| `/api/productos/:id/resumen-costo` | `GET` | Requiere token válido y permiso `recetas.ver_costos` (admite `?limite=1..50`) |
 | `/api/historial-precios` | `GET` | Requiere token válido y permiso `insumos.ver` |
 | `/api/importaciones` (`/importaciones`) | `POST`/`GET` | Requiere token válido y permiso `ia.importar_listas` |
 | `/api/importaciones/:id/aprobar` | `POST` | Requiere token válido y permiso `ia.importar_listas` (y reenvía JWT a Django) |

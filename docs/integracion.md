@@ -15,9 +15,9 @@ sequenceDiagram
     participant Django as Django (backend-django)
     participant PG as PostgreSQL
 
-    Cliente->>Node: GET /api/productos/:id/resumen-costo
+    Cliente->>Node: GET /api/productos/:id/resumen-costo?limite=15
     par Consulta a MongoDB
-        Node->>Mongo: Buscar historial y último snapshot
+        Node->>Mongo: Buscar historial (hasta limite, max 50) y último snapshot
         Mongo-->>Node: Retorna documentos
     and Consulta a Django
         Node->>Django: GET /api/productos/:id/ (Timeout 3000ms)
@@ -60,7 +60,7 @@ Cumple el flujo definido en `docs/PLAN_IMPLEMENTACION.md` (§2) y `docs/arquitec
 
 ### Política de Degradación Elegante
 1. **En lecturas (`GET /api/productos/:id/resumen-costo`):**
-   Si Django no está disponible o se agota el tiempo de espera, Node **no bloquea ni devuelve un error 500**, sino que retorna el historial y snapshot de MongoDB junto con la bandera `degradado: true`:
+   Acepta `?limite=` opcional (`1` a `50`, por defecto `15`) y es consumido desde `#panel-desglose-receta` para graficar la evolución histórica de costos. Si Django no está disponible o se agota el tiempo de espera, Node **no bloquea ni devuelve un error 500**, sino que retorna el historial y snapshot de MongoDB junto con la bandera `degradado: true`:
    ```json
    {
      "producto": {
@@ -75,6 +75,8 @@ Cumple el flujo definido en `docs/PLAN_IMPLEMENTACION.md` (§2) y `docs/arquitec
    ```
 2. **En escrituras de aprobación (`POST /api/importaciones/:id/aprobar`):**
    Si Django no responde al momento de aprobar, Node responde con `HTTP 502 Bad Gateway` en formato unificado `{ mensaje, detalles }` y **conserva la importación en estado `LISTA`**, permitiendo que el dueño reintente la aprobación apenas el núcleo transaccional esté disponible sin perder la propuesta extraída por la IA.
+3. **En eventos internos Django → Node (`POST /api/internos/eventos`):**
+   Además de `venta.registrada` / `venta.anulada`, Django dispara `costos.recalculados` (al cambiar condición fiscal, registrar compras manuales o editar recetas/productos, propagando `margenObjetivo`) y `stock.bajo`, persistiendo simultáneamente cada alerta en `AlertaSistema` (`GET /api/alertas/`) para que no se pierda si el operador estaba desconectado.
 
 ---
 
