@@ -2,6 +2,7 @@
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
 
@@ -156,6 +157,44 @@ def actualizar_costo_y_margen_producto(producto):
     return producto
 
 
+def actualizar_y_notificar_costo_producto(
+    producto,
+    motivo: str = "Edición de receta",
+):
+    """
+    Recalcula costo y margen de un producto tras editar su receta y notifica a backend-node
+    ('costos.recalculados' -> 'costo.actualizado') si hubo variación (2.5).
+    """
+    from apps.insumos.services import notificar_costos_recalculados_a_node
+
+    costo_anterior = producto.costo_total_calculado
+    margen_anterior = producto.margen_bruto
+    desglose = obtener_desglose_costeo_producto(producto)
+    actualizar_costo_y_margen_producto(producto)
+
+    if producto.costo_total_calculado != costo_anterior or producto.margen_bruto != margen_anterior:
+        resumen = [
+            {
+                "producto_id": producto.id,
+                "insumo_id": None,
+                "nombre": producto.nombre,
+                "costo_anterior": str(costo_anterior),
+                "costo_nuevo": str(producto.costo_total_calculado),
+                "margen_nuevo": str(producto.margen_bruto),
+                "margen_objetivo": str(producto.margen_objetivo),
+                "costo_mano_obra": desglose["costo_mano_obra"],
+                "costo_descartables": desglose["costo_descartables"],
+                "desglose_insumos": desglose["desglose_insumos"],
+            }
+        ]
+        transaction.on_commit(
+            lambda prods=resumen, mot=motivo: notificar_costos_recalculados_a_node(
+                prods, motivo=mot
+            )
+        )
+    return producto
+
+
 def recalcular_recetas_por_insumo(insumo_id: int) -> list[dict]:
     """
     Recalcula el costo y margen de todos los productos activos que usan el insumo (T3.4):
@@ -202,6 +241,7 @@ def recalcular_recetas_por_insumo(insumo_id: int) -> list[dict]:
                 "costo_anterior": str(costo_anterior),
                 "costo_nuevo": str(prod.costo_total_calculado),
                 "margen_nuevo": str(prod.margen_bruto),
+                "margen_objetivo": str(prod.margen_objetivo),
                 "costo_mano_obra": desglose["costo_mano_obra"],
                 "costo_descartables": desglose["costo_descartables"],
                 "desglose_insumos": desglose["desglose_insumos"],

@@ -11,7 +11,7 @@ from apps.usuarios.constantes import (
     ROL_DUENIO,
     ROLES_CHOICES,
 )
-from apps.usuarios.models import PerfilUsuario, RegistroAuditoria
+from apps.usuarios.models import AlertaSistema, PerfilUsuario, RegistroAuditoria
 
 User = get_user_model()
 
@@ -221,3 +221,24 @@ class OlvideClaveSerializer(serializers.Serializer):
         max_length=150,
         error_messages={"blank": "Escribí tu usuario.", "required": "Escribí tu usuario."},
     )
+
+
+class AlertaSistemaSerializer(serializers.ModelSerializer):
+    leida = serializers.BooleanField(read_only=True, default=False)
+
+    class Meta:
+        model = AlertaSistema
+        fields = [
+            "id",
+            "tipo",
+            "nivel",
+            "destinatario",
+            "titulo",
+            "detalle",
+            "referencia_tipo",
+            "referencia_id",
+            "datos",
+            "creada_en",
+            "leida",
+        ]
+        read_only_fields = fields

@@ -16,9 +16,9 @@ Servicio intermedio del sistema **Sapori Stock** (`cafe-gestion`), construido co
    - Expone el proxy validado de consultoría semanal (`POST /v1/resumen-semanal`).
 3. **Tablero en tiempo real con Socket.IO autenticado:**
    - Valida el handshake con JWT RS256 (`autenticarSocketJwt`) usando únicamente la clave pública de Django (Node jamás emite tokens ni tiene `/login`).
-   - Gestiona presencia activa (`presencia.actualizada`), salas (`local`, `turno:{id}`, `permiso:recetas.ver_costos`, `permiso:caja.ver_efectivo_esperado`, `permiso:ventas_arqueo_y_costos`, `rol:stock_alertas`) y eventos filtrados (`venta.registrada`, `venta.anulada`, `costo.actualizado`, `stock.bajo`, `importacion.lista`).
-   - Recibe notificaciones internas autenticadas desde Django en `POST /api/internos/eventos` mediante cabecera `X-Clave-Interna` comparada en tiempo constante (`crypto.timingSafeEqual` sobre SHA-256).
-4. **Resiliencia y seguridad perimetral:** consulta consolidada degradada (`GET /api/productos/:id/resumen-costo`), `helmet` con CSP, CORS con lista blanca sin `*`, rate limiting diferenciado, sanitización NoSQL (`$` y `.`) y logs JSON sanitizados con `X-Request-ID`. En entorno local sirve además la PWA estática en `/app` y `/carta.html`.
+   - Gestiona presencia activa (`presencia.actualizada`), salas (`local`, `turno:{id}`, `permiso:recetas.ver_costos`, `permiso:caja.ver_efectivo_esperado`, `permiso:ventas_arqueo_y_costos`, `rol:stock_alertas`) y eventos filtrados (`venta.registrada`, `venta.anulada`, `costo.actualizado` con `margenObjetivo`, `stock.bajo`, `importacion.lista`).
+   - Recibe notificaciones internas autenticadas desde Django en `POST /api/internos/eventos` mediante cabecera `X-Clave-Interna` comparada en tiempo constante (`crypto.timingSafeEqual` sobre SHA-256), cubriendo ventas, alertas de stock y recálculos desde condición fiscal, compras manuales o edición de recetas/productos.
+4. **Resiliencia y seguridad perimetral:** consulta consolidada degradada (`GET /api/productos/:id/resumen-costo`, con parámetro opcional `?limite=` entre `1` y `50`, default `15`), `helmet` con CSP, CORS con lista blanca sin `*`, rate limiting diferenciado, sanitización NoSQL (`$` y `.`) y logs JSON sanitizados con `X-Request-ID`. En entorno local sirve además la PWA estática en `/app` y `/carta.html`.
 
 ---
 
@@ -90,7 +90,7 @@ backend-node/
 │   └── tests/                        # Suites históricas de salud, historial, errorHandler y djangoClient
 └── tests/
     ├── helpers/auth.helper.js        # Generador RSA/JWT para pruebas
-    ├── unit/                         # 14 suites unitarias (JWT, permisos, CORS, NoSQL, PWA, clientes, etc.)
+    ├── unit/                         # 19 suites unitarias (JWT, permisos, CORS, NoSQL, PWA, clientes, productoResumen, etc.)
     └── integration/                  # 9 suites de integración (Socket.IO, IA, eventos internos, fallos, etc.)
 ```
 
@@ -118,7 +118,7 @@ npm start
 ```bash
 cd backend-node
 
-# Suite completa (27 suites, 244 tests pasando sin requerir MongoDB externo activo salvo test de integración mockeado)
+# Suite completa (32 suites, 324 tests)
 npm test
 # Con tabla de cobertura
 npm run test:coverage

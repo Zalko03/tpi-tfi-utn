@@ -175,3 +175,87 @@ class PedidoRestablecimientoClave(models.Model):
     def __str__(self) -> str:
         estado = "atendido" if self.atendido else "pendiente"
         return f"{self.usuario.username} ({estado})"
+
+
+class AlertaSistema(models.Model):
+    """
+    Bandeja persistente de alertas importantes (stock bajo/agotado, margen bajo y
+    pedidos de restablecimiento de contraseña) para consultar al iniciar sesión (2.6).
+    """
+
+    TIPOS = (
+        ("STOCK_BAJO", "Stock bajo"),
+        ("STOCK_AGOTADO", "Stock agotado"),
+        ("MARGEN_BAJO", "Margen bajo"),
+        ("PEDIDO_CLAVE", "Pedido de restablecimiento de clave"),
+    )
+    NIVELES = (
+        ("info", "Info"),
+        ("advertencia", "Advertencia"),
+        ("peligro", "Peligro"),
+    )
+    DESTINATARIOS = (
+        ("STOCK", "Dueño y Encargado"),
+        ("COSTOS", "Permiso recetas.ver_costos"),
+        ("PERSONAL", "Dueño y Superadmin"),
+    )
+
+    tipo = models.CharField(max_length=24, choices=TIPOS, verbose_name="Tipo de alerta")
+    nivel = models.CharField(
+        max_length=16, choices=NIVELES, default="advertencia", verbose_name="Nivel visual"
+    )
+    destinatario = models.CharField(
+        max_length=16, choices=DESTINATARIOS, default="STOCK", verbose_name="Audiencia"
+    )
+    titulo = models.CharField(max_length=180, verbose_name="Título")
+    detalle = models.CharField(max_length=300, blank=True, default="", verbose_name="Detalle")
+    referencia_tipo = models.CharField(
+        max_length=40, blank=True, default="", verbose_name="Tipo de entidad"
+    )
+    referencia_id = models.PositiveIntegerField(
+        null=True, blank=True, verbose_name="ID de referencia"
+    )
+    datos = models.JSONField(default=dict, blank=True, verbose_name="Metadatos del evento")
+    creada_en = models.DateTimeField(auto_now_add=True, verbose_name="Fecha de creación")
+
+    class Meta:
+        verbose_name = "Alerta del sistema"
+        verbose_name_plural = "Alertas del sistema"
+        ordering = ["-creada_en", "-id"]
+        indexes = [
+            models.Index(fields=["destinatario", "-creada_en"], name="idx_alerta_dest_fecha"),
+        ]
+
+    def __str__(self) -> str:
+        return f"[{self.tipo}] {self.titulo}"
+
+
+class AlertaLeida(models.Model):
+    """Registro por usuario de alertas del sistema ya marcadas como vistas."""
+
+    alerta = models.ForeignKey(
+        AlertaSistema,
+        on_delete=models.CASCADE,
+        related_name="lecturas",
+        verbose_name="Alerta",
+    )
+    usuario = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="alertas_leidas",
+        verbose_name="Usuario",
+    )
+    leida_en = models.DateTimeField(auto_now_add=True, verbose_name="Fecha de lectura")
+
+    class Meta:
+        verbose_name = "Lectura de alerta"
+        verbose_name_plural = "Lecturas de alertas"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["alerta", "usuario"],
+                name="uq_alerta_leida_usuario",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.usuario.username} leyó alerta #{self.alerta_id}"

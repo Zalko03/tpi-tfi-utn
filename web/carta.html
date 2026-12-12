@@ -50,6 +50,8 @@
             </button>
         </section>
 
+        <nav id="carta-categorias-filtros" class="carta-publica-categorias" aria-label="Filtrar por categoría"></nav>
+
         <div class="carta-publica-meta">
             <span id="carta-cantidad" class="carta-publica-cantidad">Cargando productos…</span>
             <span id="carta-ultima-consulta" class="carta-publica-hora"></span>
@@ -112,9 +114,146 @@
             </div>
         </section>
 
+        <!-- Datos de atención y contacto configurados por el local (4.3) -->
+        <section
+            id="carta-contacto-local"
+            class="carta-publica-contacto"
+            aria-labelledby="carta-contacto-titulo"
+            hidden
+        >
+            <div class="carta-publica-contacto-info">
+                <h2 id="carta-contacto-titulo" class="carta-publica-ubicacion-titulo">
+                    Atención y contacto
+                </h2>
+                <p id="carta-contacto-horarios" class="carta-publica-contacto-horarios" hidden></p>
+            </div>
+            <div class="carta-publica-contacto-acciones">
+                <a
+                    id="carta-contacto-whatsapp"
+                    class="btn-primario-comercial carta-publica-btn-contacto"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    hidden
+                >
+                    Escribir por WhatsApp
+                    <span class="sr-only"> (se abre en una pestaña nueva)</span>
+                </a>
+                <a
+                    id="carta-contacto-instagram"
+                    class="btn-secundario-comercial carta-publica-btn-contacto"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    hidden
+                >
+                    Ver Instagram
+                    <span class="sr-only"> (se abre en una pestaña nueva)</span>
+                </a>
+            </div>
+        </section>
+
         <footer class="carta-publica-footer">
-            <p>Hacé tu pedido en el mostrador · Precios expresados en pesos argentinos (ARS).</p>
+            <p>Armá tu pedido y envialo por WhatsApp o consultá en el mostrador · Precios en pesos argentinos (ARS).</p>
         </footer>
+    </div>
+
+    <!-- Barra fija inferior del carrito de pedido (4.3) -->
+    <div id="carta-barra-carrito" class="carta-barra-carrito" hidden>
+        <div class="carta-barra-carrito-info">
+            <span id="carta-carrito-resumen-cant" class="carta-barra-carrito-cant">0 productos</span>
+            <strong id="carta-carrito-resumen-total" class="carta-barra-carrito-total">$ 0,00</strong>
+        </div>
+        <button type="button" id="btn-abrir-pedido-carta" class="btn-primario-comercial">
+            Ver pedido
+        </button>
+    </div>
+
+    <!-- Modal resumen del pedido para WhatsApp (4.3) -->
+    <div id="modal-pedido-carta" class="modal-overlay carta-modal-overlay" hidden>
+        <div class="modal-tarjeta carta-modal-pedido" role="dialog" aria-modal="true" aria-labelledby="modal-pedido-carta-titulo">
+            <div class="modal-cabecera">
+                <div>
+                    <h3 id="modal-pedido-carta-titulo">Tu pedido por WhatsApp</h3>
+                    <p class="text-muted">Revisá los productos y completá tus datos de envío.</p>
+                </div>
+                <button type="button" id="btn-cerrar-pedido-carta" class="btn-cerrar-modal" aria-label="Cerrar">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </div>
+
+            <div class="modal-cuerpo">
+                <div class="carta-pedido-lista-cabecera">
+                    <span class="text-muted">Detalle del pedido</span>
+                    <button type="button" id="btn-vaciar-pedido-carta" class="btn-refrescar-mini">Vaciar pedido</button>
+                </div>
+                <ul id="carta-pedido-items" class="carta-pedido-items"></ul>
+
+                <div class="carta-pedido-total-fila">
+                    <span>Total estimado <small class="text-muted">(sujeto a confirmación por WhatsApp)</small></span>
+                    <strong id="carta-pedido-total" class="carta-publica-item-precio">$ 0,00</strong>
+                </div>
+
+                <form id="form-pedido-carta" class="carta-pedido-form" novalidate>
+                    <div class="campo-grupo">
+                        <label for="input-pedido-nombre">Nombre <span class="marca-obligatorio">*</span></label>
+                        <input
+                            id="input-pedido-nombre"
+                            type="text"
+                            maxlength="80"
+                            placeholder="Ej. Lucas Pérez"
+                            required
+                        />
+                    </div>
+
+                    <div class="campo-grupo">
+                        <label for="input-pedido-direccion">Dirección <span class="marca-obligatorio">*</span></label>
+                        <input
+                            id="input-pedido-direccion"
+                            type="text"
+                            maxlength="160"
+                            placeholder="Ej. San Martín 1234"
+                            required
+                        />
+                    </div>
+
+                    <div class="campo-grupo">
+                        <div class="carta-campo-cabecera">
+                            <label for="input-pedido-aclaracion">Aclaración del pedido</label>
+                            <span class="carta-campo-nota">Opcional · Para el local (quien prepara tu pedido)</span>
+                        </div>
+                        <textarea
+                            id="input-pedido-aclaracion"
+                            rows="2"
+                            maxlength="240"
+                            placeholder="Ej. Sin azúcar, leche vegetal, bien caliente"
+                        ></textarea>
+                    </div>
+
+                    <div class="campo-grupo">
+                        <div class="carta-campo-cabecera">
+                            <label for="input-pedido-indicaciones">Indicaciones para la entrega</label>
+                            <span class="carta-campo-nota carta-campo-nota-delivery">Opcional · Para el delivery · Para agilizar y que sea más rápida la entrega</span>
+                        </div>
+                        <textarea
+                            id="input-pedido-indicaciones"
+                            rows="2"
+                            maxlength="240"
+                            placeholder="Ej. Portón negro, piso 2 depto B, tocar timbre"
+                        ></textarea>
+                    </div>
+
+                    <p id="pedido-carta-feedback" class="carta-pedido-feedback" role="status" hidden></p>
+
+                    <div class="modal-footer-acciones carta-pedido-acciones">
+                        <button type="button" id="btn-copiar-pedido-carta" class="btn-secundario-comercial">
+                            Copiar pedido
+                        </button>
+                        <button type="submit" id="btn-enviar-pedido-whatsapp" class="btn-primario-comercial">
+                            Pedir por WhatsApp
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
     </div>
 
     <script src="js/config.js"></script>

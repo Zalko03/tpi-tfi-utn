@@ -197,10 +197,12 @@ export const formatearEventoTiempoReal = (nombreEvento, payload = {}) => {
             };
         }
         case 'stock.bajo': {
+            const stockNum = Number(String(payload.stockActual ?? 0).replace(',', '.'));
+            const agotado = Number.isFinite(stockNum) && stockNum <= 0;
             return {
                 evento: nombreEvento,
-                nivel: 'peligro',
-                titulo: `Stock crítico: ${payload.nombre || 'Insumo'}`,
+                nivel: agotado ? 'peligro' : 'advertencia',
+                titulo: `${agotado ? 'Stock agotado' : 'Stock bajo'}: ${payload.nombre || 'Insumo'}`,
                 detalle: `Disponible: ${formatearCantidadStock(payload.stockActual, payload.unidadBase)} (mínimo ${formatearCantidadStock(payload.stockMinimo, payload.unidadBase)})`,
                 alertaMargenBajo: false,
                 emitidoEn: marcaTiempo,
@@ -3987,13 +3989,14 @@ export const describirAcotamientoSugerido = (sugerencia = {}) => {
 // ============================================================
 /**
  * Evalúa el estado de stock de un insumo según su stock_actual y stock_minimo.
+ * Distingue dos niveles de alerta: 'agotado' (<= 0) y 'bajo' (0 < actual < mínimo).
  */
 export const evaluarEstadoStockInsumo = (insumo = {}) => {
     if (!insumo || typeof insumo !== 'object') {
-        return { nivel: 'sin_minimo', etiqueta: 'Sin mínimo', esBajo: false };
+        return { nivel: 'sin_minimo', etiqueta: 'Sin mínimo', esBajo: false, esCritico: false };
     }
     if (insumo.estado_activo === false) {
-        return { nivel: 'inactivo', etiqueta: 'Inactivo', esBajo: false };
+        return { nivel: 'inactivo', etiqueta: 'Inactivo', esBajo: false, esCritico: false };
     }
 
     const actual = Number(String(insumo.stock_actual ?? 0).replace(',', '.'));
@@ -4002,12 +4005,15 @@ export const evaluarEstadoStockInsumo = (insumo = {}) => {
     const minimoVal = Number.isFinite(minimo) ? minimo : 0;
 
     if (minimoVal <= 0) {
-        return { nivel: 'sin_minimo', etiqueta: 'Sin mínimo', esBajo: false };
+        return { nivel: 'sin_minimo', etiqueta: 'Sin mínimo', esBajo: false, esCritico: false };
+    }
+    if (actualVal <= 0) {
+        return { nivel: 'agotado', etiqueta: 'Stock agotado', esBajo: true, esCritico: true };
     }
     if (actualVal < minimoVal || insumo.stock_bajo === true) {
-        return { nivel: 'bajo', etiqueta: 'Stock bajo', esBajo: true };
+        return { nivel: 'bajo', etiqueta: 'Stock bajo', esBajo: true, esCritico: false };
     }
-    return { nivel: 'ok', etiqueta: 'Normal', esBajo: false };
+    return { nivel: 'ok', etiqueta: 'Normal', esBajo: false, esCritico: false };
 };
 
 /**
@@ -4034,6 +4040,465 @@ export const obtenerResumenStockBajo = (insumos = []) => {
     return {
         totalBajos: insumosBajos.length,
         insumosBajos,
+    };
+};
+
+export const COLUMNAS_ORDEN_INSUMOS = Object.freeze([
+    'id',
+    'nombre',
+    'stock_actual',
+    'stock_minimo',
+    'costo_unitario',
+    'estado',
+]);
+
+export const COLUMNAS_ORDEN_RECETAS = Object.freeze([
+    'nombre',
+    'codigo_barras',
+    'precio_venta',
+    'precio_sugerido',
+    'costo_total_calculado',
+    'ganancia_bruta',
+    'margen_bruto',
+]);
+
+export const COLUMNAS_CONFIDENCIALES_RECETAS = Object.freeze([
+    'precio_sugerido',
+    'costo_total_calculado',
+    'ganancia_bruta',
+    'margen_bruto',
+]);
+
+export const COLUMNAS_ORDEN_TRAZABILIDAD = Object.freeze([
+    'fechaIso',
+    'tipoEtiqueta',
+    'detalle',
+    'monto',
+    'responsable',
+]);
+
+const PRIORIDAD_ESTADO_INSUMO = {
+    agotado: 0,
+    bajo: 1,
+    ok: 2,
+    sin_minimo: 3,
+    inactivo: 4,
+};
+
+const normalizarTextoBusqueda = (valor) =>
+    String(valor ?? '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toLowerCase();
+
+const parsearNumeroInsumo = (valor) => {
+    const numero = Number(String(valor ?? 0).replace(',', '.'));
+    return Number.isFinite(numero) ? numero : 0;
+};
+
+const parsearNumeroOpcional = (valor) => {
+    if (valor === null || valor === undefined || valor === '') {
+        return null;
+    }
+    const numero = Number(String(valor).replace(',', '.'));
+    return Number.isFinite(numero) ? numero : null;
+};
+
+const compararNumerosOpcionales = (valA, valB, factor = 1) => {
+    const numA = parsearNumeroOpcional(valA);
+    const numB = parsearNumeroOpcional(valB);
+    if (numA === null && numB === null) return 0;
+    if (numA === null) return 1;
+    if (numB === null) return -1;
+    return (numA - numB) * factor;
+};
+
+/**
+ * Calcula el próximo estado de ordenamiento al hacer clic en una columna de tabla.
+ * Si se vuelve a pulsar la columna activa, alterna entre 'asc' y 'desc'.
+ */
+export const siguienteOrdenTabla = (
+    ordenActual = {},
+    columna = '',
+    columnasPermitidas = COLUMNAS_ORDEN_INSUMOS,
+    columnaDefecto = 'nombre'
+) => {
+    const permitidas =
+        Array.isArray(columnasPermitidas) && columnasPermitidas.length > 0
+            ? columnasPermitidas
+            : COLUMNAS_ORDEN_INSUMOS;
+    const defecto = permitidas.includes(columnaDefecto) ? columnaDefecto : permitidas[0];
+    const actualColumna = permitidas.includes(ordenActual?.columna)
+        ? ordenActual.columna
+        : defecto;
+    const actualDireccion = ordenActual?.direccion === 'desc' ? 'desc' : 'asc';
+
+    if (!permitidas.includes(columna)) {
+        return { columna: actualColumna, direccion: actualDireccion };
+    }
+
+    if (actualColumna === columna) {
+        return {
+            columna,
+            direccion: actualDireccion === 'asc' ? 'desc' : 'asc',
+        };
+    }
+
+    return { columna, direccion: 'asc' };
+};
+
+/**
+ * Filtra el inventario de insumos por texto (nombre o ID) y/o estado de stock bajo/agotado.
+ */
+export const filtrarInsumosInventario = (
+    insumos = [],
+    { texto = '', soloStockBajo = false } = {}
+) => {
+    const lista = Array.isArray(insumos) ? insumos : [];
+    const needle = normalizarTextoBusqueda(texto);
+
+    return lista.filter((ins) => {
+        if (!ins || typeof ins !== 'object') return false;
+        if (soloStockBajo && !evaluarEstadoStockInsumo(ins).esBajo) {
+            return false;
+        }
+        if (!needle) return true;
+        const nombreNorm = normalizarTextoBusqueda(ins.nombre);
+        const idNorm = String(ins.id ?? '').toLowerCase();
+        return nombreNorm.includes(needle) || idNorm.includes(needle);
+    });
+};
+
+/**
+ * Devuelve una copia ordenada del inventario de insumos según columna y dirección.
+ */
+export const ordenarInsumosInventario = (insumos = [], orden = {}) => {
+    const lista = Array.isArray(insumos) ? [...insumos] : [];
+    const columna = COLUMNAS_ORDEN_INSUMOS.includes(orden?.columna) ? orden.columna : 'nombre';
+    const factor = orden?.direccion === 'desc' ? -1 : 1;
+
+    return lista.sort((a, b) => {
+        const insA = a || {};
+        const insB = b || {};
+        let cmp = 0;
+
+        switch (columna) {
+            case 'id':
+                cmp = parsearNumeroInsumo(insA.id) - parsearNumeroInsumo(insB.id);
+                break;
+            case 'stock_actual':
+                cmp =
+                    parsearNumeroInsumo(insA.stock_actual) -
+                    parsearNumeroInsumo(insB.stock_actual);
+                break;
+            case 'stock_minimo':
+                cmp =
+                    parsearNumeroInsumo(insA.stock_minimo) -
+                    parsearNumeroInsumo(insB.stock_minimo);
+                break;
+            case 'costo_unitario':
+                cmp =
+                    parsearNumeroInsumo(insA.costo_unitario) -
+                    parsearNumeroInsumo(insB.costo_unitario);
+                break;
+            case 'estado': {
+                const nivelA = evaluarEstadoStockInsumo(insA).nivel;
+                const nivelB = evaluarEstadoStockInsumo(insB).nivel;
+                cmp =
+                    (PRIORIDAD_ESTADO_INSUMO[nivelA] ?? 99) -
+                    (PRIORIDAD_ESTADO_INSUMO[nivelB] ?? 99);
+                break;
+            }
+            case 'nombre':
+            default:
+                cmp = String(insA.nombre || '').localeCompare(String(insB.nombre || ''), 'es', {
+                    sensitivity: 'base',
+                });
+                break;
+        }
+
+        if (cmp !== 0) {
+            return cmp * factor;
+        }
+
+        const cmpNombre = String(insA.nombre || '').localeCompare(String(insB.nombre || ''), 'es', {
+            sensitivity: 'base',
+        });
+        if (cmpNombre !== 0) {
+            return cmpNombre;
+        }
+        return parsearNumeroInsumo(insA.id) - parsearNumeroInsumo(insB.id);
+    });
+};
+
+/**
+ * Filtra y ordena productos de la tabla Recetas & Rentabilidad.
+ * Si el usuario no tiene permiso para ver costos, las columnas confidenciales caen a orden por nombre.
+ */
+export const filtrarYOrdenarRecetas = (
+    productos = [],
+    {
+        texto = '',
+        orden = { columna: 'nombre', direccion: 'asc' },
+        puedeVerCostos = true,
+    } = {}
+) => {
+    const lista = Array.isArray(productos) ? productos : [];
+    const needle = normalizarTextoBusqueda(texto);
+
+    const filtrados = needle
+        ? lista.filter((p) => {
+              if (!p || typeof p !== 'object') return false;
+              const nombreNorm = normalizarTextoBusqueda(p.nombre);
+              const codigoNorm = normalizarTextoBusqueda(p.codigo_barras);
+              return nombreNorm.includes(needle) || codigoNorm.includes(needle);
+          })
+        : [...lista];
+
+    const colSolicitada = COLUMNAS_ORDEN_RECETAS.includes(orden?.columna)
+        ? orden.columna
+        : 'nombre';
+    const columna =
+        !puedeVerCostos && COLUMNAS_CONFIDENCIALES_RECETAS.includes(colSolicitada)
+            ? 'nombre'
+            : colSolicitada;
+    const factor = orden?.direccion === 'desc' ? -1 : 1;
+
+    return filtrados.sort((a, b) => {
+        const prodA = a || {};
+        const prodB = b || {};
+        let cmp = 0;
+
+        switch (columna) {
+            case 'codigo_barras': {
+                const codA = String(prodA.codigo_barras || '').trim();
+                const codB = String(prodB.codigo_barras || '').trim();
+                if (!codA && !codB) cmp = 0;
+                else if (!codA) return 1;
+                else if (!codB) return -1;
+                else cmp = codA.localeCompare(codB, 'es', { sensitivity: 'base' }) * factor;
+                break;
+            }
+            case 'precio_venta':
+                cmp = compararNumerosOpcionales(prodA.precio_venta, prodB.precio_venta, factor);
+                break;
+            case 'precio_sugerido':
+                cmp = compararNumerosOpcionales(
+                    prodA.precio_sugerido,
+                    prodB.precio_sugerido,
+                    factor
+                );
+                break;
+            case 'costo_total_calculado':
+                cmp = compararNumerosOpcionales(
+                    prodA.costo_total_calculado,
+                    prodB.costo_total_calculado,
+                    factor
+                );
+                break;
+            case 'ganancia_bruta': {
+                const ganA =
+                    prodA.ganancia_bruta ??
+                    (parsearNumeroOpcional(prodA.costo_total_calculado) !== null
+                        ? parsearNumeroInsumo(prodA.precio_venta) -
+                          parsearNumeroInsumo(prodA.costo_total_calculado)
+                        : null);
+                const ganB =
+                    prodB.ganancia_bruta ??
+                    (parsearNumeroOpcional(prodB.costo_total_calculado) !== null
+                        ? parsearNumeroInsumo(prodB.precio_venta) -
+                          parsearNumeroInsumo(prodB.costo_total_calculado)
+                        : null);
+                cmp = compararNumerosOpcionales(ganA, ganB, factor);
+                break;
+            }
+            case 'margen_bruto': {
+                const calcMargen = (prod) => {
+                    if (parsearNumeroOpcional(prod.margen_bruto) !== null) {
+                        return parsearNumeroOpcional(prod.margen_bruto);
+                    }
+                    const costo = parsearNumeroOpcional(prod.costo_total_calculado);
+                    const precio = parsearNumeroOpcional(prod.precio_venta);
+                    if (costo !== null && precio !== null && precio > 0) {
+                        return (precio - costo) / precio;
+                    }
+                    return null;
+                };
+                cmp = compararNumerosOpcionales(calcMargen(prodA), calcMargen(prodB), factor);
+                break;
+            }
+            case 'nombre':
+            default:
+                cmp =
+                    String(prodA.nombre || '').localeCompare(String(prodB.nombre || ''), 'es', {
+                        sensitivity: 'base',
+                    }) * factor;
+                break;
+        }
+
+        if (cmp !== 0) {
+            return cmp;
+        }
+
+        const cmpNombre = String(prodA.nombre || '').localeCompare(
+            String(prodB.nombre || ''),
+            'es',
+            { sensitivity: 'base' }
+        );
+        if (cmpNombre !== 0) {
+            return cmpNombre;
+        }
+        return parsearNumeroInsumo(prodA.id) - parsearNumeroInsumo(prodB.id);
+    });
+};
+
+const extraerValorNumericoTrazabilidad = (montoCantidad) => {
+    const texto = String(montoCantidad ?? '').trim();
+    if (!texto || texto.toLowerCase().includes('confidencial')) {
+        return null;
+    }
+    const sinMoneda = texto.replace(/\$/g, '').trim();
+    const normalizado = sinMoneda.includes(',')
+        ? sinMoneda.replace(/\./g, '').replace(',', '.')
+        : sinMoneda;
+    const match = normalizado.match(/-?\d+(?:\.\d+)?/);
+    if (!match) return null;
+    const num = Number(match[0]);
+    return Number.isFinite(num) ? num : null;
+};
+
+/**
+ * Ordena los registros unificados de Trazabilidad en Reportes por columna y dirección.
+ */
+export const ordenarRegistrosTrazabilidad = (
+    registros = [],
+    orden = { columna: 'fechaIso', direccion: 'desc' }
+) => {
+    const lista = Array.isArray(registros) ? [...registros] : [];
+    const columna = COLUMNAS_ORDEN_TRAZABILIDAD.includes(orden?.columna)
+        ? orden.columna
+        : 'fechaIso';
+    const factor = orden?.direccion === 'asc' ? 1 : -1;
+
+    return lista.sort((a, b) => {
+        const regA = a || {};
+        const regB = b || {};
+        let cmp = 0;
+
+        switch (columna) {
+            case 'tipoEtiqueta':
+                cmp =
+                    String(regA.tipoEtiqueta || '').localeCompare(
+                        String(regB.tipoEtiqueta || ''),
+                        'es',
+                        { sensitivity: 'base' }
+                    ) * factor;
+                break;
+            case 'detalle':
+                cmp =
+                    String(regA.detalle || '').localeCompare(String(regB.detalle || ''), 'es', {
+                        sensitivity: 'base',
+                    }) * factor;
+                break;
+            case 'monto':
+                cmp = compararNumerosOpcionales(
+                    extraerValorNumericoTrazabilidad(regA.montoCantidad),
+                    extraerValorNumericoTrazabilidad(regB.montoCantidad),
+                    factor
+                );
+                break;
+            case 'responsable':
+                cmp =
+                    String(regA.responsable || '').localeCompare(
+                        String(regB.responsable || ''),
+                        'es',
+                        { sensitivity: 'base' }
+                    ) * factor;
+                break;
+            case 'fechaIso':
+            default: {
+                const msA = regA.fechaIso ? Date.parse(regA.fechaIso) : Number.NaN;
+                const msB = regB.fechaIso ? Date.parse(regB.fechaIso) : Number.NaN;
+                cmp = compararNumerosOpcionales(
+                    Number.isFinite(msA) ? msA : null,
+                    Number.isFinite(msB) ? msB : null,
+                    factor
+                );
+                break;
+            }
+        }
+
+        if (cmp !== 0) {
+            return cmp;
+        }
+        const msA = regA.fechaIso ? Date.parse(regA.fechaIso) : 0;
+        const msB = regB.fechaIso ? Date.parse(regB.fechaIso) : 0;
+        return (Number.isFinite(msB) ? msB : 0) - (Number.isFinite(msA) ? msA : 0);
+    });
+};
+
+/**
+ * Calcula el vuelto en centavos enteros para pagos en efectivo en el POS.
+ * Acepta cualquier monto ingresado manualmente por el cajero sin usar aritmética float.
+ */
+export const calcularVueltoEfectivo = (totalCentavos = 0, montoRecibidoRaw = '') => {
+    const vacio =
+        montoRecibidoRaw === '' ||
+        montoRecibidoRaw === null ||
+        montoRecibidoRaw === undefined ||
+        (typeof montoRecibidoRaw === 'string' && montoRecibidoRaw.trim() === '');
+
+    if (vacio) {
+        return {
+            estado: 'vacio',
+            recibidoCentavos: 0,
+            diferenciaCentavos: 0,
+            vueltoDecimal: '0.00',
+            faltanteDecimal: '0.00',
+        };
+    }
+
+    const numeroRecibido = Number(String(montoRecibidoRaw).trim().replace(',', '.'));
+    if (!Number.isFinite(numeroRecibido) || numeroRecibido < 0) {
+        return {
+            estado: 'invalido',
+            recibidoCentavos: 0,
+            diferenciaCentavos: 0,
+            vueltoDecimal: '0.00',
+            faltanteDecimal: '0.00',
+        };
+    }
+
+    const recibidoCentavos = convertirMontoACentavos(numeroRecibido);
+    const total = Number.isFinite(totalCentavos) && totalCentavos > 0 ? Math.round(totalCentavos) : 0;
+
+    if (total <= 0) {
+        return {
+            estado: 'sin_total',
+            recibidoCentavos,
+            diferenciaCentavos: recibidoCentavos,
+            vueltoDecimal: formatearCentavosADecimal(recibidoCentavos),
+            faltanteDecimal: '0.00',
+        };
+    }
+
+    if (recibidoCentavos < total) {
+        return {
+            estado: 'insuficiente',
+            recibidoCentavos,
+            diferenciaCentavos: recibidoCentavos - total,
+            vueltoDecimal: '0.00',
+            faltanteDecimal: formatearCentavosADecimal(total - recibidoCentavos),
+        };
+    }
+
+    return {
+        estado: 'ok',
+        recibidoCentavos,
+        diferenciaCentavos: recibidoCentavos - total,
+        vueltoDecimal: formatearCentavosADecimal(recibidoCentavos - total),
+        faltanteDecimal: '0.00',
     };
 };
 
@@ -4165,3 +4630,759 @@ export const esVistaDebugConexion = (search = '') => {
         return false;
     }
 };
+
+// ── Sugerencia automática de reposición (3.1) ─────────────────────────────────
+
+const formatearCantidadLegible = (valor) => {
+    const num = Number(valor);
+    if (!Number.isFinite(num)) return '0';
+    return num.toLocaleString('es-AR', { maximumFractionDigits: 2 });
+};
+
+const formatearPesosDesdeCentavos = (centavos) => {
+    const entero = Number.isFinite(Number(centavos)) ? Math.round(Number(centavos)) : 0;
+    const pesos = entero / 100;
+    return `$ ${pesos.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+/**
+ * Construye un mensaje listo para copiar y enviar por WhatsApp a proveedores
+ * con los insumos sugeridos para reponer stock (3.1).
+ */
+export const formatearPedidoReposicionWhatsapp = (sugerencia = {}) => {
+    const items = Array.isArray(sugerencia?.items) ? sugerencia.items : [];
+    const diasAnalisis = Number(sugerencia?.dias_analisis) || 14;
+    const diasCobertura = Number(sugerencia?.dias_cobertura) || 7;
+
+    if (items.length === 0) {
+        return 'Sin insumos pendientes de reposición: todo el inventario está por encima del stock mínimo.';
+    }
+
+    const lineas = [
+        '*Pedido de reposición — Sapori Stock*',
+        `Cobertura estimada: ${diasCobertura} días (consumo de últimos ${diasAnalisis} días)`,
+        '',
+    ];
+
+    for (const item of items) {
+        const nombre = String(item?.nombre || 'Insumo');
+        const cantidad = formatearCantidadLegible(item?.cantidad_sugerida || 0);
+        const unidad = String(item?.unidad_base || '').trim();
+        const stockActual = formatearCantidadLegible(item?.stock_actual || 0);
+        const stockMin = formatearCantidadLegible(item?.stock_minimo || 0);
+        const prov = item?.ultimo_proveedor ? ` · Prov.: ${String(item.ultimo_proveedor).trim()}` : '';
+        const costoCent = convertirMontoACentavos(item?.costo_estimado || '0');
+        const estTexto = costoCent > 0 ? ` · ~${formatearPesosDesdeCentavos(costoCent)}` : '';
+        lineas.push(`• ${nombre}: *${cantidad} ${unidad}* (stock ${stockActual}/${stockMin} ${unidad}${prov}${estTexto})`);
+    }
+
+    const totalCent = convertirMontoACentavos(sugerencia?.costo_total_estimado || '0');
+    lineas.push('');
+    lineas.push(`Total estimado: *${formatearPesosDesdeCentavos(totalCent)}* (${items.length} insumo${items.length === 1 ? '' : 's'})`);
+    return lineas.join('\n');
+};
+
+// ── Carta pública enriquecida (4.1 y 4.2) ─────────────────────────────────────
+
+export const ETIQUETAS_CARTA_OPCIONES = Object.freeze([
+    { codigo: 'sin_tacc', etiqueta: 'Sin TACC' },
+    { codigo: 'vegano', etiqueta: 'Vegano' },
+    { codigo: 'vegetariano', etiqueta: 'Vegetariano' },
+    { codigo: 'sin_azucar', etiqueta: 'Sin azúcar' },
+    { codigo: 'descafeinado', etiqueta: 'Descafeinado' },
+    { codigo: 'nuevo', etiqueta: 'Nuevo' },
+]);
+
+/**
+ * Permite únicamente rutas locales del mismo origen (`/img/...`) o data URLs de imagen
+ * compatibles con la política CSP (`img-src 'self' data:`), evitando URLs externas.
+ */
+export const esUrlImagenCartaSegura = (url = '') => {
+    const limpio = String(url || '').trim();
+    if (!limpio) return false;
+    if (limpio.startsWith('/') && !limpio.startsWith('//')) {
+        return true;
+    }
+    return /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(limpio);
+};
+
+/**
+ * Filtra productos de la carta pública por texto y categoría, y los agrupa
+ * respetando un orden estable por categoría.
+ */
+export const agruparProductosCartaPublica = (
+    productos = [],
+    { consulta = '', categoria = 'TODAS' } = {}
+) => {
+    const lista = Array.isArray(productos) ? productos : [];
+    const categoriasSet = new Set();
+    for (const p of lista) {
+        const cat = String(p?.categoria || '').trim() || 'Clásicos de la casa';
+        categoriasSet.add(cat);
+    }
+
+    const categoriasDisponibles = Array.from(categoriasSet).sort((a, b) => {
+        if (a === 'Clásicos de la casa') return 1;
+        if (b === 'Clásicos de la casa') return -1;
+        return a.localeCompare(b, 'es');
+    });
+
+    const textoNorm = String(consulta || '').trim().toLowerCase();
+    const categoriaNorm = String(categoria || 'TODAS').trim() || 'TODAS';
+
+    const filtrados = lista.filter((p) => {
+        const cat = String(p?.categoria || '').trim() || 'Clásicos de la casa';
+        if (categoriaNorm !== 'TODAS' && cat !== categoriaNorm) {
+            return false;
+        }
+        if (!textoNorm) return true;
+        const nombre = String(p?.nombre || '').toLowerCase();
+        const desc = String(p?.descripcion_corta || '').toLowerCase();
+        const tags = Array.isArray(p?.etiquetas) ? p.etiquetas.join(' ').toLowerCase() : '';
+        return (
+            nombre.includes(textoNorm) ||
+            desc.includes(textoNorm) ||
+            cat.toLowerCase().includes(textoNorm) ||
+            tags.includes(textoNorm)
+        );
+    });
+
+    const mapaGrupos = new Map();
+    for (const cat of categoriasDisponibles) {
+        mapaGrupos.set(cat, []);
+    }
+    for (const p of filtrados) {
+        const cat = String(p?.categoria || '').trim() || 'Clásicos de la casa';
+        if (!mapaGrupos.has(cat)) mapaGrupos.set(cat, []);
+        mapaGrupos.get(cat).push(p);
+    }
+
+    const grupos = [];
+    for (const [cat, items] of mapaGrupos.entries()) {
+        if (items.length > 0) {
+            grupos.push({
+                categoria: cat,
+                productos: items.sort((a, b) => String(a?.nombre || '').localeCompare(String(b?.nombre || ''), 'es')),
+            });
+        }
+    }
+
+    return {
+        categoriasDisponibles,
+        grupos,
+        totalFiltrados: filtrados.length,
+    };
+};
+
+// ── Gráficos offline SVG en Reportes & Finanzas (5.2) ─────────────────────────
+
+const ETIQUETAS_MEDIO_PAGO = Object.freeze({
+    EFECTIVO: 'Efectivo',
+    TARJETA: 'Tarjeta',
+    QR: 'QR / Billetera',
+    TRANSFERENCIA: 'Transferencia',
+});
+
+const COLORES_MEDIO_PAGO = Object.freeze({
+    EFECTIVO: '#2E6B47',
+    TARJETA: '#B55B1E',
+    QR: '#1D6A8A',
+    TRANSFERENCIA: '#7B4F9D',
+});
+
+const resolverFranjaHoraria = (fechaRaw) => {
+    const fecha = new Date(fechaRaw);
+    if (Number.isNaN(fecha.getTime())) return 'Sin horario';
+    const hora = fecha.getHours();
+    if (hora >= 6 && hora < 12) return 'Mañana (06-11)';
+    if (hora >= 12 && hora < 16) return 'Mediodía (12-15)';
+    if (hora >= 16 && hora < 20) return 'Tarde (16-19)';
+    return 'Noche (20-05)';
+};
+
+const ORDEN_FRANJAS = [
+    'Mañana (06-11)',
+    'Mediodía (12-15)',
+    'Tarde (16-19)',
+    'Noche (20-05)',
+];
+
+/**
+ * Resume ventas vigentes para gráficos diarios, distribución por medio de pago
+ * y volumen por franja horaria usando aritmética entera en centavos.
+ */
+export const construirDatosGraficosReportes = (ventas = []) => {
+    const lista = Array.isArray(ventas) ? ventas : [];
+    const porDia = new Map();
+    const porMedio = new Map();
+    const porFranja = new Map(
+        ORDEN_FRANJAS.map((franja) => [franja, { franja, totalCentavos: 0, cantidad: 0 }])
+    );
+
+    let totalMediosCentavos = 0;
+
+    for (const v of lista) {
+        if (!v || String(v.estado || 'CONFIRMADA').toUpperCase() === 'ANULADA') {
+            continue;
+        }
+        const fechaRaw = v.fecha || v.creado_en || '';
+        const fechaObj = new Date(fechaRaw);
+        const fechaIso = !Number.isNaN(fechaObj.getTime())
+            ? fechaObj.toISOString().slice(0, 10)
+            : String(fechaRaw).slice(0, 10) || 'Sin fecha';
+
+        const totalCent = convertirMontoACentavos(v.total || 0);
+        const costoCent = convertirMontoACentavos(v.costo_total_snapshot || 0);
+        const gananciaCent = totalCent - costoCent;
+
+        if (!porDia.has(fechaIso)) {
+            porDia.set(fechaIso, {
+                fechaIso,
+                etiqueta: /^\d{4}-\d{2}-\d{2}$/.test(fechaIso)
+                    ? `${fechaIso.slice(8, 10)}/${fechaIso.slice(5, 7)}`
+                    : fechaIso,
+                ingresosCentavos: 0,
+                gananciaCentavos: 0,
+                cantidad: 0,
+            });
+        }
+        const filaDia = porDia.get(fechaIso);
+        filaDia.ingresosCentavos += totalCent;
+        filaDia.gananciaCentavos += gananciaCent;
+        filaDia.cantidad += 1;
+
+        const medioKey = String(v.medio_pago || 'OTRO').toUpperCase();
+        if (!porMedio.has(medioKey)) {
+            porMedio.set(medioKey, {
+                medio: medioKey,
+                etiqueta: ETIQUETAS_MEDIO_PAGO[medioKey] || medioKey,
+                color: COLORES_MEDIO_PAGO[medioKey] || '#6B5C4E',
+                totalCentavos: 0,
+                cantidad: 0,
+                porcentaje: 0,
+            });
+        }
+        const filaMedio = porMedio.get(medioKey);
+        filaMedio.totalCentavos += totalCent;
+        filaMedio.cantidad += 1;
+        totalMediosCentavos += totalCent;
+
+        const franja = resolverFranjaHoraria(fechaRaw);
+        if (porFranja.has(franja)) {
+            const filaFranja = porFranja.get(franja);
+            filaFranja.totalCentavos += totalCent;
+            filaFranja.cantidad += 1;
+        }
+    }
+
+    const evolucionDiaria = Array.from(porDia.values())
+        .sort((a, b) => a.fechaIso.localeCompare(b.fechaIso))
+        .slice(-14);
+
+    const mediosPago = Array.from(porMedio.values())
+        .sort((a, b) => b.totalCentavos - a.totalCentavos)
+        .map((m) => ({
+            ...m,
+            porcentaje:
+                totalMediosCentavos > 0
+                    ? Math.round((m.totalCentavos * 1000) / totalMediosCentavos) / 10
+                    : 0,
+        }));
+
+    const franjasHorarias = Array.from(porFranja.values());
+
+    return {
+        evolucionDiaria,
+        mediosPago,
+        franjasHorarias,
+    };
+};
+
+/**
+ * Renderiza SVG offline de barras diarias comparando Ingresos vs. Ganancia bruta.
+ */
+export const generarSvgBarrasDiarias = (evolucionDiaria = []) => {
+    const datos = Array.isArray(evolucionDiaria) ? evolucionDiaria : [];
+    if (datos.length === 0) {
+        return '<p class="grafico-vacio">Sin ventas confirmadas en el rango seleccionado.</p>';
+    }
+
+    const ancho = 460;
+    const alto = 200;
+    const padIzq = 18;
+    const padDer = 14;
+    const padTop = 18;
+    const padBase = 36;
+    const areaW = ancho - padIzq - padDer;
+    const areaH = alto - padTop - padBase;
+    const maxVal = Math.max(
+        100,
+        ...datos.map((d) => Math.max(d.ingresosCentavos || 0, d.gananciaCentavos || 0))
+    );
+    const slotW = areaW / datos.length;
+    const barW = Math.max(6, Math.min(18, Math.floor((slotW - 8) / 2)));
+
+    const barras = datos
+        .map((d, idx) => {
+            const centroX = padIzq + slotW * idx + slotW / 2;
+            const hIng = Math.max(2, Math.round(((d.ingresosCentavos || 0) / maxVal) * areaH));
+            const hGan = Math.max(
+                d.gananciaCentavos > 0 ? 2 : 0,
+                Math.round((Math.max(0, d.gananciaCentavos || 0) / maxVal) * areaH)
+            );
+            const yIng = padTop + areaH - hIng;
+            const yGan = padTop + areaH - hGan;
+            const tooltip = `${escaparHtml(d.fechaIso)}: Ingresos ${formatearPesosDesdeCentavos(d.ingresosCentavos)} · Ganancia ${formatearPesosDesdeCentavos(d.gananciaCentavos)} (${d.cantidad} vtas)`;
+            return `
+                <g>
+                    <title>${tooltip}</title>
+                    <rect x="${(centroX - barW - 1).toFixed(1)}" y="${yIng}" width="${barW}" height="${hIng}" rx="3" fill="#B55B1E" />
+                    <rect x="${(centroX + 1).toFixed(1)}" y="${yGan}" width="${barW}" height="${hGan}" rx="3" fill="#2E6B47" />
+                    <text x="${centroX.toFixed(1)}" y="${alto - 14}" text-anchor="middle" font-size="10" fill="#6B5C4E">${escaparHtml(d.etiqueta)}</text>
+                </g>
+            `;
+        })
+        .join('');
+
+    return `
+        <svg viewBox="0 0 ${ancho} ${alto}" class="grafico-svg-responsivo" role="img" aria-label="Evolución diaria de ingresos y ganancia bruta">
+            <line x1="${padIzq}" y1="${padTop + areaH}" x2="${ancho - padDer}" y2="${padTop + areaH}" stroke="#E5DED5" stroke-width="1" />
+            ${barras}
+        </svg>
+    `;
+};
+
+/**
+ * Renderiza barras proporcionales limpias para distribución por medio de pago (5.2).
+ */
+export const generarSvgMediosPago = (mediosPago = []) => {
+    const datos = Array.isArray(mediosPago) ? mediosPago : [];
+    if (datos.length === 0) {
+        return '<p class="grafico-vacio">Sin cobros registrados en este período.</p>';
+    }
+
+    const filas = datos
+        .map((m) => {
+            const pct = Math.max(0, Math.min(100, Number(m.porcentaje) || 0));
+            return `
+                <div class="grafico-barra-fila">
+                    <div class="grafico-barra-meta">
+                        <span><strong>${escaparHtml(m.etiqueta)}</strong> (${m.cantidad})</span>
+                        <span>${escaparHtml(formatearPesosDesdeCentavos(m.totalCentavos))} · ${pct.toFixed(1)}%</span>
+                    </div>
+                    <div class="grafico-barra-fondo">
+                        <div class="grafico-barra-relleno" style="width: ${pct}%; background: ${escaparHtml(m.color || '#B55B1E')};"></div>
+                    </div>
+                </div>
+            `;
+        })
+        .join('');
+
+    return `<div class="grafico-lista-medios">${filas}</div>`;
+};
+
+/**
+ * Renderiza SVG de barras de ventas por franja horaria (5.2).
+ */
+export const generarSvgFranjasHorarias = (franjas = []) => {
+    const datos = Array.isArray(franjas) ? franjas : [];
+    const totalVentas = datos.reduce((acc, f) => acc + (Number(f.cantidad) || 0), 0);
+    if (totalVentas === 0) {
+        return '<p class="grafico-vacio">Sin ventas para analizar por franja horaria.</p>';
+    }
+
+    const ancho = 420;
+    const alto = 180;
+    const padIzq = 16;
+    const padDer = 16;
+    const padTop = 24;
+    const padBase = 36;
+    const areaW = ancho - padIzq - padDer;
+    const areaH = alto - padTop - padBase;
+    const maxVal = Math.max(100, ...datos.map((d) => d.totalCentavos || 0));
+    const slotW = areaW / datos.length;
+    const barW = Math.min(46, Math.floor(slotW * 0.56));
+
+    const barras = datos
+        .map((f, idx) => {
+            const x = padIzq + slotW * idx + (slotW - barW) / 2;
+            const h = f.totalCentavos > 0 ? Math.max(4, Math.round((f.totalCentavos / maxVal) * areaH)) : 2;
+            const y = padTop + areaH - h;
+            const etiquetaCorta = String(f.franja || '').split(' ')[0];
+            return `
+                <g>
+                    <title>${escaparHtml(f.franja)}: ${formatearPesosDesdeCentavos(f.totalCentavos)} (${f.cantidad} vtas)</title>
+                    <rect x="${x.toFixed(1)}" y="${y}" width="${barW}" height="${h}" rx="4" fill="#D9822B" />
+                    <text x="${(x + barW / 2).toFixed(1)}" y="${y - 6}" text-anchor="middle" font-size="10" fill="#3D312A">${f.cantidad}</text>
+                    <text x="${(x + barW / 2).toFixed(1)}" y="${alto - 14}" text-anchor="middle" font-size="10" fill="#6B5C4E">${escaparHtml(etiquetaCorta)}</text>
+                </g>
+            `;
+        })
+        .join('');
+
+    return `
+        <svg viewBox="0 0 ${ancho} ${alto}" class="grafico-svg-responsivo" role="img" aria-label="Ventas por franja horaria">
+            <line x1="${padIzq}" y1="${padTop + areaH}" x2="${ancho - padDer}" y2="${padTop + areaH}" stroke="#E5DED5" stroke-width="1" />
+            ${barras}
+        </svg>
+    `;
+};
+
+// ── Historial de costos por receta (5.3) ──────────────────────────────────────
+
+/**
+ * Calcula la variación porcentual entre dos costos monetarios sin usar floats.
+ */
+export const formatearVariacionCostoPct = (costoAnterior, costoNuevo) => {
+    const antCent = convertirMontoACentavos(costoAnterior);
+    const nueCent = convertirMontoACentavos(costoNuevo);
+    if (antCent <= 0) {
+        return nueCent > 0 ? '+100.0%' : '0.0%';
+    }
+    const diff = nueCent - antCent;
+    const decimasPct = Math.round((diff * 1000) / antCent);
+    const signo = decimasPct > 0 ? '+' : '';
+    return `${signo}${(decimasPct / 10).toFixed(1)}%`;
+};
+
+/**
+ * Genera el gráfico SVG de línea temporal de evolución de costos de una receta (5.3).
+ */
+export const generarSvgEvolucionCostos = (historial = []) => {
+    const registros = Array.isArray(historial) ? [...historial] : [];
+    if (registros.length === 0) {
+        return '<p class="grafico-vacio">Todavía no hay cambios de costo registrados para este producto.</p>';
+    }
+
+    const cronologico = registros.sort((a, b) => {
+        const ta = new Date(a?.createdAt || 0).getTime();
+        const tb = new Date(b?.createdAt || 0).getTime();
+        return ta - tb;
+    });
+
+    const puntos = cronologico.map((reg, idx) => {
+        const valorCent = convertirMontoACentavos(reg?.costoNuevo || reg?.costoAnterior || 0);
+        const fechaObj = reg?.createdAt ? new Date(reg.createdAt) : null;
+        const fechaLabel =
+            fechaObj && !Number.isNaN(fechaObj.getTime())
+                ? `${String(fechaObj.getDate()).padStart(2, '0')}/${String(fechaObj.getMonth() + 1).padStart(2, '0')}`
+                : `#${idx + 1}`;
+        return {
+            valorCent,
+            fechaLabel,
+            motivo: String(reg?.motivo || 'Recálculo de costo'),
+            variacion: formatearVariacionCostoPct(reg?.costoAnterior, reg?.costoNuevo),
+        };
+    });
+
+    const ancho = 540;
+    const alto = 155;
+    const padIzq = 28;
+    const padDer = 24;
+    const padTop = 20;
+    const padBase = 30;
+    const areaW = ancho - padIzq - padDer;
+    const areaH = alto - padTop - padBase;
+
+    const minVal = Math.min(...puntos.map((p) => p.valorCent));
+    const maxVal = Math.max(...puntos.map((p) => p.valorCent));
+    const rango = Math.max(100, maxVal - minVal);
+
+    const coords = puntos.map((p, idx) => {
+        const x =
+            puntos.length === 1
+                ? padIzq + areaW / 2
+                : padIzq + (areaW * idx) / (puntos.length - 1);
+        const y = padTop + areaH - ((p.valorCent - minVal) / rango) * areaH;
+        return { ...p, x, y };
+    });
+
+    const polyPoints = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+    const circulos = coords
+        .map(
+            (c) => `
+            <g>
+                <title>${escaparHtml(c.fechaLabel)}: ${formatearPesosDesdeCentavos(c.valorCent)} (${c.variacion}) — ${escaparHtml(c.motivo)}</title>
+                <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.5" fill="#B55B1E" stroke="#FFFFFF" stroke-width="1.5" />
+                <text x="${c.x.toFixed(1)}" y="${alto - 10}" text-anchor="middle" font-size="9.5" fill="#6B5C4E">${escaparHtml(c.fechaLabel)}</text>
+            </g>
+        `
+        )
+        .join('');
+
+    return `
+        <svg viewBox="0 0 ${ancho} ${alto}" class="grafico-svg-responsivo" role="img" aria-label="Evolución histórica del costo de la receta">
+            <line x1="${padIzq}" y1="${padTop + areaH}" x2="${ancho - padDer}" y2="${padTop + areaH}" stroke="#E5DED5" stroke-width="1" />
+            ${coords.length > 1 ? `<polyline fill="none" stroke="#B55B1E" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${polyPoints}" />` : ''}
+            ${circulos}
+        </svg>
+    `;
+};
+
+// ── Datos de contacto y carrito WhatsApp de la Carta Digital (4.3) ───────────
+
+/**
+ * Normaliza un número de WhatsApp dejando solo dígitos (entre 8 y 15).
+ * Devuelve '' si no cumple el rango mínimo.
+ */
+export const normalizarNumeroWhatsappCarta = (valor = '') => {
+    const digitos = String(valor || '').replace(/\D+/g, '');
+    if (digitos.length < 8 || digitos.length > 15) {
+        return '';
+    }
+    return digitos;
+};
+
+/**
+ * Normaliza un usuario `@cafe` o URL HTTPS de Instagram; devuelve '' si no es válido.
+ */
+export const normalizarUrlInstagramCarta = (valor = '') => {
+    const limpio = String(valor || '').trim();
+    if (!limpio) return '';
+    const sinArroba = limpio.startsWith('@') ? limpio.slice(1) : limpio;
+    if (/^[A-Za-z0-9._]{1,30}$/.test(sinArroba)) {
+        return `https://www.instagram.com/${sinArroba}/`;
+    }
+    const coincidencia = limpio.match(
+        /^https:\/\/(?:www\.)?instagram\.com\/([A-Za-z0-9._]{1,30})(?:\/.*)?$/i
+    );
+    if (coincidencia) {
+        return `https://www.instagram.com/${coincidencia[1]}/`;
+    }
+    return '';
+};
+
+/**
+ * Resuelve horarios, WhatsApp e Instagram priorizando lo persistido en BD (/api/carta-publica/)
+ * con respaldo opcional desde `window.__SAPORI_CONFIG__.contactoLocal`.
+ */
+export const resolverContactoCartaPublica = (contactoApi = null, configGlobal = null) => {
+    const fallback = configGlobal?.contactoLocal || {};
+    const api = contactoApi || {};
+
+    const horariosAtencion = String(
+        api.horarios_atencion || fallback.horariosAtencion || ''
+    ).trim();
+    const whatsappNumero = normalizarNumeroWhatsappCarta(
+        api.whatsapp_numero || fallback.whatsappNumero || ''
+    );
+    const instagramUrl = normalizarUrlInstagramCarta(
+        api.instagram_url || fallback.instagramUrl || ''
+    );
+
+    const whatsappChatUrl = whatsappNumero ? `https://wa.me/${whatsappNumero}` : '';
+    const tieneContacto = Boolean(horariosAtencion || whatsappChatUrl || instagramUrl);
+
+    return {
+        horariosAtencion,
+        whatsappNumero,
+        whatsappChatUrl,
+        instagramUrl,
+        tieneContacto,
+    };
+};
+
+/**
+ * Agrega, suma o resta unidades de un producto disponible en el carrito de la carta pública.
+ * No permite agregar productos marcados como agotados (`agotado_hoy === true`).
+ */
+export const agregarAlCarritoCarta = (carritoActual = [], producto, delta = 1) => {
+    if (!producto || producto.id === undefined || producto.id === null) {
+        return Array.isArray(carritoActual) ? [...carritoActual] : [];
+    }
+    const lista = Array.isArray(carritoActual) ? carritoActual : [];
+    const deltaNum = Math.trunc(Number(delta) || 0);
+    if (deltaNum === 0) return [...lista];
+
+    const idProd = Number(producto.id);
+    const indice = lista.findIndex((item) => Number(item.id) === idProd);
+
+    if (indice === -1) {
+        if (deltaNum < 0 || Boolean(producto.agotado_hoy)) {
+            return [...lista];
+        }
+        return [
+            ...lista,
+            {
+                id: idProd,
+                nombre: String(producto.nombre || 'Producto'),
+                precioCentavos: convertirMontoACentavos(producto.precio_venta ?? producto.precioCentavos ?? 0),
+                cantidad: deltaNum,
+            },
+        ];
+    }
+
+    if (deltaNum > 0 && Boolean(producto.agotado_hoy)) {
+        return [...lista];
+    }
+
+    const nuevaCantidad = (Number(lista[indice].cantidad) || 0) + deltaNum;
+    if (nuevaCantidad <= 0) {
+        return lista.filter((item) => Number(item.id) !== idProd);
+    }
+
+    return lista.map((item) =>
+        Number(item.id) === idProd
+            ? {
+                  ...item,
+                  nombre: String(producto.nombre || item.nombre || 'Producto'),
+                  precioCentavos: convertirMontoACentavos(
+                      producto.precio_venta ?? item.precioCentavos ?? 0
+                  ),
+                  cantidad: nuevaCantidad,
+              }
+            : item
+    );
+};
+
+/**
+ * Sincroniza el carrito guardado con el catálogo actualizado (actualiza nombres/precios
+ * y retira productos eliminados o pasados a "Agotado hoy").
+ */
+export const sincronizarCarritoCartaConCatalogo = (carritoActual = [], productos = []) => {
+    const listaCarrito = Array.isArray(carritoActual) ? carritoActual : [];
+    const listaProductos = Array.isArray(productos) ? productos : [];
+    if (listaCarrito.length === 0) {
+        return { carrito: [], quitados: [] };
+    }
+
+    const mapa = new Map(listaProductos.map((p) => [Number(p?.id), p]));
+    const carrito = [];
+    const quitados = [];
+
+    for (const item of listaCarrito) {
+        const prod = mapa.get(Number(item?.id));
+        if (!prod || Boolean(prod.agotado_hoy)) {
+            quitados.push(String(item?.nombre || prod?.nombre || 'Producto'));
+            continue;
+        }
+        const cant = Math.max(1, Math.trunc(Number(item.cantidad) || 1));
+        carrito.push({
+            id: Number(prod.id),
+            nombre: String(prod.nombre || 'Producto'),
+            precioCentavos: convertirMontoACentavos(prod.precio_venta),
+            cantidad: cant,
+        });
+    }
+
+    return { carrito, quitados };
+};
+
+/**
+ * Calcula cantidad total y monto en centavos enteros del carrito de la carta pública.
+ */
+export const calcularResumenCarritoCarta = (carrito = []) => {
+    const lista = Array.isArray(carrito) ? carrito : [];
+    let cantidadTotal = 0;
+    let totalCentavos = 0;
+
+    for (const item of lista) {
+        const cant = Math.max(0, Math.trunc(Number(item?.cantidad) || 0));
+        const unitCentavos = Math.max(0, Math.trunc(Number(item?.precioCentavos) || 0));
+        cantidadTotal += cant;
+        totalCentavos += unitCentavos * cant;
+    }
+
+    return {
+        cantidadTotal,
+        totalCentavos,
+        totalDecimal: formatearCentavosADecimal(totalCentavos),
+    };
+};
+
+/**
+ * Valida el formulario de pedido de la carta pública (4.3):
+ * Nombre y Dirección obligatorios; Aclaración del pedido (local) e Indicaciones (delivery) opcionales.
+ */
+export const validarFormularioPedidoCarta = ({
+    nombre = '',
+    direccion = '',
+    aclaracionPedido = '',
+    indicacionesEntrega = '',
+} = {}) => {
+    const nombreLimpio = String(nombre || '').trim();
+    const direccionLimpia = String(direccion || '').trim();
+    const aclaracionLimpia = String(aclaracionPedido || '').trim();
+    const indicacionesLimpias = String(indicacionesEntrega || '').trim();
+
+    const errores = {};
+    if (!nombreLimpio) {
+        errores.nombre = 'Ingresá tu nombre para armar el pedido.';
+    }
+    if (!direccionLimpia) {
+        errores.direccion = 'Ingresá la dirección de entrega.';
+    }
+
+    return {
+        valido: Object.keys(errores).length === 0,
+        errores,
+        datos: {
+            nombre: nombreLimpio,
+            direccion: direccionLimpia,
+            aclaracionPedido: aclaracionLimpia,
+            indicacionesEntrega: indicacionesLimpias,
+        },
+    };
+};
+
+/**
+ * Transcribe en texto plano el carrito y los datos de entrega para enviar por WhatsApp
+ * sin depender de la API de WhatsApp Business (4.3).
+ */
+export const construirTextoPedidoWhatsappCarta = ({
+    carrito = [],
+    nombre = '',
+    direccion = '',
+    aclaracionPedido = '',
+    indicacionesEntrega = '',
+} = {}) => {
+    const lista = Array.isArray(carrito) ? carrito : [];
+    if (lista.length === 0) return '';
+
+    const { totalCentavos } = calcularResumenCarritoCarta(lista);
+    const lineas = ['Hola! Quiero hacer el siguiente pedido desde la Carta Digital:', ''];
+
+    for (const item of lista) {
+        const cant = Math.max(1, Math.trunc(Number(item?.cantidad) || 1));
+        const subCentavos = Math.max(0, Math.trunc(Number(item?.precioCentavos) || 0)) * cant;
+        lineas.push(
+            `• ${cant}x ${String(item?.nombre || 'Producto')} — ${formatearPesosDesdeCentavos(subCentavos)}`
+        );
+    }
+
+    lineas.push('');
+    lineas.push(`Total estimado: ${formatearPesosDesdeCentavos(totalCentavos)}`);
+
+    const validacion = validarFormularioPedidoCarta({
+        nombre,
+        direccion,
+        aclaracionPedido,
+        indicacionesEntrega,
+    });
+    if (validacion.datos.nombre) {
+        lineas.push(`Nombre: ${validacion.datos.nombre}`);
+    }
+    if (validacion.datos.direccion) {
+        lineas.push(`Dirección: ${validacion.datos.direccion}`);
+    }
+    if (validacion.datos.aclaracionPedido) {
+        lineas.push(`Aclaración del pedido (local): ${validacion.datos.aclaracionPedido}`);
+    }
+    if (validacion.datos.indicacionesEntrega) {
+        lineas.push(`Indicaciones para la entrega (delivery): ${validacion.datos.indicacionesEntrega}`);
+    }
+
+    return lineas.join('\n');
+};
+
+/**
+ * Construye el enlace oficial `https://wa.me/<numero>?text=...` con el pedido transcripto.
+ */
+export const construirUrlPedidoWhatsappCarta = (numeroWhatsapp = '', textoPedido = '') => {
+    const numero = normalizarNumeroWhatsappCarta(numeroWhatsapp);
+    const texto = String(textoPedido || '').trim();
+    if (!numero || !texto) return '';
+    return `https://wa.me/${numero}?text=${encodeURIComponent(texto)}`;
+};
+
+

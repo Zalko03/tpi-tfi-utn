@@ -21,6 +21,7 @@ from apps.usuarios.models import PedidoRestablecimientoClave, RegistroAuditoria
 from apps.usuarios.permissions import TienePermiso
 from apps.usuarios.serializers import (
     AjustarPermisosSerializer,
+    AlertaSistemaSerializer,
     CambiarClaveSerializer,
     DemoAccesoSerializer,
     DesactivarUsuarioSerializer,
@@ -373,3 +374,48 @@ class RegistroAuditoriaViewSet(viewsets.ReadOnlyModelViewSet):
                 qs, self.request.query_params, campo_fecha="fecha"
             )
         return qs
+
+
+class AlertaSistemaListView(APIView):
+    """GET /api/alertas/: bandeja persistente de alertas filtradas por rol/permiso (2.6)."""
+
+    permission_classes = (IsAuthenticated,)
+
+    def get(self, request):
+        solo_no_leidas = str(request.query_params.get("solo_no_leidas", "")).lower() in (
+            "1",
+            "true",
+            "si",
+        )
+        limite_raw = request.query_params.get("limite", 30)
+        try:
+            limite = int(limite_raw)
+        except (TypeError, ValueError):
+            limite = 30
+
+        resultado = services.listar_alertas_para_usuario(
+            request.user,
+            solo_no_leidas=solo_no_leidas,
+            limite=limite,
+        )
+        datos = AlertaSistemaSerializer(resultado["datos"], many=True).data
+        return Response(
+            {"datos": datos, "no_leidas": resultado["no_leidas"]},
+            status=status.HTTP_200_OK,
+        )
+
+
+class AlertaSistemaMarcarLeidasView(APIView):
+    """POST /api/alertas/marcar-leidas/: marca como leídas las alertas visibles del usuario (2.6)."""
+
+    permission_classes = (IsAuthenticated,)
+
+    def post(self, request):
+        alerta_ids = None
+        if isinstance(request.data, dict) and isinstance(request.data.get("alerta_ids"), list):
+            alerta_ids = request.data.get("alerta_ids")
+        marcadas = services.marcar_alertas_leidas(request.user, alerta_ids=alerta_ids)
+        return Response(
+            {"mensaje": "Alertas marcadas como leídas.", "marcadas": marcadas},
+            status=status.HTTP_200_OK,
+        )

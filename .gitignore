@@ -70,6 +70,8 @@ docs/GUIA_DEFENSA.md
 docs/FUNDAMENTACION_Y_GUIA_DEFENSA.md
 docs/CORRECCIONES_EVALUACION_FINAL.md
 docs/novedades.md
+docs/SUGERENCIAS_MEJORAS.md
+docs/sugerencias_mejoras.md
 
 # Enlace local a node_modules (worktrees)
 backend-node/node_modules

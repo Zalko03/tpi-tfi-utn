@@ -270,3 +270,26 @@ class ConfiguracionFiscalActualizarSerializer(serializers.Serializer):
             ),
         },
     )
+
+
+class ConfiguracionContactoLocalSerializer(serializers.Serializer):
+    """Valida horarios de atención, WhatsApp e Instagram públicos del local (4.3)."""
+
+    horarios_atencion = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=240,
+    )
+    whatsapp_numero = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=30,
+    )
+    instagram_url = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=200,
+    )

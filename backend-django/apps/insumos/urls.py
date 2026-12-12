@@ -5,6 +5,7 @@ from rest_framework.routers import DefaultRouter
 
 from apps.insumos.views import (
     CompraViewSet,
+    ConfiguracionContactoLocalView,
     ConfiguracionFiscalEstadoView,
     ConfiguracionFiscalHistorialView,
     ConfiguracionFiscalView,
@@ -19,6 +20,11 @@ router.register(r"compras", CompraViewSet, basename="compra")
 
 urlpatterns = [
     path("configuracion-fiscal/", ConfiguracionFiscalView.as_view(), name="configuracion-fiscal"),
+    path(
+        "configuracion-local/contacto/",
+        ConfiguracionContactoLocalView.as_view(),
+        name="configuracion-contacto-local",
+    ),
     path(
         "configuracion-fiscal/estado/",
         ConfiguracionFiscalEstadoView.as_view(),

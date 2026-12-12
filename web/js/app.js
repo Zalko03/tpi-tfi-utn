@@ -18,9 +18,13 @@ import {
     calcularFactorConversionReceta,
     calcularPrecioSugeridoLocal,
     calcularResumenCarrito,
+    calcularVueltoEfectivo,
     calcularIvaIncluidoCentavos,
     armarTicketDesdeRegistroHistorial,
     CALIDAD_JPEG_IMAGEN_IMPORTACION,
+    COLUMNAS_CONFIDENCIALES_RECETAS,
+    COLUMNAS_ORDEN_RECETAS,
+    COLUMNAS_ORDEN_TRAZABILIDAD,
     construirDictPermisosDesdeSeleccion,
     construirUrlCartaPublica,
     consultarDisponibilidadDemoApi,
@@ -52,7 +56,9 @@ import {
     extraerMensajeErrorApi,
     extraerTextoDeDocxBuffer,
     extraerTextoDePdfBuffer,
+    filtrarInsumosInventario,
     filtrarRegistrosPorRangoFechas,
+    filtrarYOrdenarRecetas,
     formatearCentavosADecimal,
     formatearEventoTiempoReal,
     formatearFechaLocalInput,
@@ -75,6 +81,8 @@ import {
     obtenerPermisosInicialesEmpleado,
     obtenerPlantillaRol,
     obtenerResumenStockBajo,
+    ordenarInsumosInventario,
+    ordenarRegistrosTrazabilidad,
     obtenerSonidoParaEvento,
     obtenerUnidadesCompatiblesReceta,
     obtenerVentasOffline,
@@ -87,6 +95,7 @@ import {
     seccionesVisiblesParaUsuario,
     seleccionarTurnoPropio,
     siguienteIdCarga,
+    siguienteOrdenTabla,
     SONIDOS,
     unificarTrazabilidadRegistros,
     usuarioTienePermiso,
@@ -104,6 +113,13 @@ import {
     verificarSaludServidor,
     esVistaDebugConexion,
     resolverModoDesdeInterruptor,
+    construirDatosGraficosReportes,
+    formatearPedidoReposicionWhatsapp,
+    formatearVariacionCostoPct,
+    generarSvgBarrasDiarias,
+    generarSvgEvolucionCostos,
+    generarSvgFranjasHorarias,
+    generarSvgMediosPago,
 } from './logicaPwa.js';
 
 const CLAVE_CATALOGO_CACHE = 'sapori_catalogo_cache';
@@ -211,6 +227,11 @@ export const estadoApp = {
     imagenImportacionActual: null,
     ultimoOrigenArchivo: 'texto',
     insumos: [],
+    ordenInsumos: { columna: 'nombre', direccion: 'asc' },
+    filtrosInsumos: { texto: '', soloStockBajo: false },
+    filtroRecetasTexto: '',
+    ordenRecetas: { columna: 'nombre', direccion: 'asc' },
+    ordenTrazabilidad: { columna: 'fechaIso', direccion: 'desc' },
     proveedores: [],
     configuracionFiscal: null,
     turnosHistorial: [],
@@ -224,6 +245,10 @@ export const estadoApp = {
     productoDesgloseId: null,
     filtroCategoriaActual: 'todos',
     idCargaReportes: 0,
+    idCargaHistorialCostos: 0,
+    alertasPersistentes: [],
+    sugerenciaReposicionActual: null,
+    ventasUltimoReporte: [],
     trazabilidad: {
         registros: [],
         conteos: { total: 0, ventas: 0, stock: 0, caja: 0 },
@@ -1232,16 +1257,29 @@ export const conectarSocketTiempoReal = () => {
         cargarTurnoActivo();
     });
 
-    socket.on('costo.actualizado', (payload) => {
+    socket.on('costo.actualizado', async (payload) => {
         registrarEventoEnFeed('costo.actualizado', payload);
-        cargarCatalogo();
+        await cargarCatalogo();
+        if (
+            estadoApp.productoDesgloseId !== null &&
+            Number(payload?.productoId) === Number(estadoApp.productoDesgloseId)
+        ) {
+            const productoActual = estadoApp.catalogo.find(
+                (p) => Number(p.id) === Number(estadoApp.productoDesgloseId)
+            );
+            if (productoActual) {
+                await cargarHistorialCostosProducto(productoActual);
+            }
+        }
     });
 
     socket.on('stock.bajo', (payload) => {
         registrarEventoEnFeed('stock.bajo', payload);
+        const stockNum = Number(String(payload?.stockActual ?? 0).replace(',', '.'));
+        const agotado = Number.isFinite(stockNum) && stockNum <= 0;
         mostrarToast(
-            `Stock bajo: ${payload?.nombre || 'Insumo'} (${formatearCantidadStock(payload?.stockActual, payload?.unidadBase)})`,
-            'advertencia'
+            `${agotado ? 'Stock agotado' : 'Stock bajo'}: ${payload?.nombre || 'Insumo'} (${formatearCantidadStock(payload?.stockActual, payload?.unidadBase)})`,
+            agotado ? 'peligro' : 'advertencia'
         );
         cargarInsumos();
     });
@@ -1298,6 +1336,92 @@ const registrarEventoEnFeed = (nombreEvento, payload) => {
 
     const sonidoSocket = obtenerSonidoParaEvento('socket', { nombreEvento, payload });
     if (sonidoSocket) reproducirSonido(sonidoSocket);
+};
+
+const actualizarBadgesNotificacionesUI = () => {
+    if ($('metrica-ventas')) $('metrica-ventas').textContent = String(estadoApp.contadores.ventas);
+    if ($('metrica-alertas-margen')) {
+        $('metrica-alertas-margen').textContent = String(estadoApp.contadores.alertasMargen);
+    }
+    if ($('metrica-alertas-stock')) {
+        $('metrica-alertas-stock').textContent = String(estadoApp.contadores.alertasStock);
+    }
+    const totalAlertas =
+        estadoApp.contadores.ventas +
+        estadoApp.contadores.alertasMargen +
+        estadoApp.contadores.alertasStock;
+    if ($('contador-notificaciones')) $('contador-notificaciones').textContent = String(totalAlertas);
+};
+
+/**
+ * Sincroniza la bandeja persistente de alertas importantes desde PostgreSQL (2.6)
+ * para mostrar eventos ocurridos mientras el usuario no estaba conectado.
+ */
+const cargarAlertasPersistentes = async () => {
+    if (!estadoApp.tokenJwt || sinConexionReal()) return;
+    try {
+        const res = await fetchConSesion(`${estadoApp.djangoUrl}/api/alertas/?limite=30`, {
+            headers: { Authorization: `Bearer ${estadoApp.tokenJwt}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        const alertas = Array.isArray(data?.datos) ? data.datos : Array.isArray(data) ? data : [];
+        estadoApp.alertasPersistentes = alertas;
+
+        const lista = $('lista-eventos-vivo');
+        if (lista) {
+            lista.querySelectorAll('.alerta-persistente').forEach((n) => n.remove());
+            for (const alerta of alertas) {
+                const li = document.createElement('li');
+                const esPeligro = alerta.nivel === 'peligro';
+                const nivelClase = esPeligro ? 'peligro' : alerta.nivel === 'advertencia' ? 'advertencia' : 'info';
+                li.className = `evento-item alerta-persistente ${nivelClase}${alerta.leida ? ' leida' : ''}`;
+                li.dataset.alertaId = String(alerta.id);
+                const fechaRaw = alerta.creada_en || alerta.creado_en;
+                const fechaTexto = fechaRaw
+                    ? new Date(fechaRaw).toLocaleString('es-AR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hourCycle: 'h23',
+                      })
+                    : '';
+                li.innerHTML = `
+                    <div class="evento-titulo">
+                        <span>${escaparHtml(alerta.titulo || 'Alerta del sistema')}</span>
+                        <small>${escaparHtml(fechaTexto)}</small>
+                    </div>
+                    <div class="evento-detalle">${escaparHtml(alerta.detalle || alerta.mensaje || '')}</div>
+                `;
+                lista.appendChild(li);
+            }
+        }
+
+        const noLeidasStock =
+            Number.isFinite(Number(data?.no_leidas_stock))
+                ? Number(data.no_leidas_stock)
+                : alertas.filter((a) => !a.leida && (a.tipo === 'STOCK_BAJO' || a.tipo === 'STOCK_AGOTADO')).length;
+        const noLeidasMargen =
+            Number.isFinite(Number(data?.no_leidas_margen))
+                ? Number(data.no_leidas_margen)
+                : alertas.filter((a) => !a.leida && a.tipo === 'MARGEN_BAJO').length;
+        const totalNoLeidas =
+            Number.isFinite(Number(data?.no_leidas))
+                ? Number(data.no_leidas)
+                : Number.isFinite(Number(data?.total_no_leidas))
+                  ? Number(data.total_no_leidas)
+                  : alertas.filter((a) => !a.leida).length;
+
+        estadoApp.contadores.alertasStock = noLeidasStock;
+        estadoApp.contadores.alertasMargen = noLeidasMargen;
+        actualizarBadgesNotificacionesUI();
+        if ($('contador-notificaciones') && totalNoLeidas > estadoApp.contadores.alertasStock + estadoApp.contadores.alertasMargen) {
+            $('contador-notificaciones').textContent = String(totalNoLeidas + estadoApp.contadores.ventas);
+        }
+    } catch {
+        // Sin conectividad o endpoint no disponible
+    }
 };
 
 // ============================================================
@@ -1393,9 +1517,37 @@ const renderizarCatalogoPOS = () => {
     const filtrados = estadoApp.catalogo.filter((prod) => {
         if (filtro === 'todos') return true;
         const n = String(prod.nombre || '').toLowerCase();
-        if (filtro === 'cafe') return n.includes('café') || n.includes('espresso') || n.includes('latte') || n.includes('cappuccino');
-        if (filtro === 'panaderia') return n.includes('chipa') || n.includes('chipá') || n.includes('medialuna') || n.includes('torta');
-        if (filtro === 'bebidas') return n.includes('jugo') || n.includes('limonada') || n.includes('agua');
+        const cat = String(prod.categoria || '').toLowerCase();
+        if (filtro === 'cafe') {
+            return (
+                cat.includes('café') ||
+                cat.includes('cafe') ||
+                n.includes('café') ||
+                n.includes('espresso') ||
+                n.includes('latte') ||
+                n.includes('cappuccino')
+            );
+        }
+        if (filtro === 'panaderia') {
+            return (
+                cat.includes('panader') ||
+                cat.includes('pasteler') ||
+                n.includes('chipa') ||
+                n.includes('chipá') ||
+                n.includes('medialuna') ||
+                n.includes('torta')
+            );
+        }
+        if (filtro === 'bebidas') {
+            return (
+                cat.includes('bebida') ||
+                cat.includes('fría') ||
+                cat.includes('fria') ||
+                n.includes('jugo') ||
+                n.includes('limonada') ||
+                n.includes('agua')
+            );
+        }
         return true;
     });
 
@@ -1407,26 +1559,52 @@ const renderizarCatalogoPOS = () => {
         return;
     }
 
+    const puedeToggleAgotado =
+        usuarioTienePermiso(estadoApp.usuario, 'recetas.editar') ||
+        usuarioTienePermiso(estadoApp.usuario, 'ventas.cobrar_ticket');
+
     for (const prod of filtrados) {
         const card = document.createElement('button');
         card.type = 'button';
-        card.className = 'producto-card-comercial';
+        const agotadoHoy = Boolean(prod.agotado_hoy);
+        card.className = `producto-card-comercial${agotadoHoy ? ' agotado-hoy' : ''}`;
         card.dataset.id = String(prod.id);
 
         const icono = obtenerIconoProducto(prod.nombre);
         const precioFormateado = formatearMoneda(prod.precio_venta);
+        const badgeAgotadoHtml = agotadoHoy
+            ? '<span class="badge-agotado-pos">Agotado hoy</span>'
+            : '';
+        const btnTogglePosHtml = puedeToggleAgotado
+            ? `<span role="button" tabindex="0" class="btn-toggle-agotado-pos" data-id="${escaparHtml(prod.id)}">${agotadoHoy ? 'Rehabilitar' : 'Marcar agotado'}</span>`
+            : '';
 
         card.innerHTML = `
             <div>
                 <div class="producto-icono-grande" aria-hidden="true">${icono}</div>
                 <span class="producto-titulo" style="display: block;">${escaparHtml(prod.nombre)}</span>
                 <span class="producto-codigo-badge">${escaparHtml(prod.codigo_barras || 'SIN CÓDIGO')}</span>
+                ${badgeAgotadoHtml}
             </div>
             <div class="producto-precio-fila">
                 <span class="producto-precio-grande">${escaparHtml(precioFormateado)}</span>
-                <span class="producto-btn-agregar" aria-hidden="true">+</span>
+                <span class="producto-btn-agregar" aria-hidden="true">${agotadoHoy ? '!' : '+'}</span>
             </div>
+            ${btnTogglePosHtml}
         `;
+
+        const btnToggleSpan = card.querySelector('.btn-toggle-agotado-pos');
+        if (btnToggleSpan) {
+            const dispararToggle = (ev) => {
+                ev.stopPropagation();
+                ev.preventDefault();
+                toggleAgotadoProducto(prod);
+            };
+            btnToggleSpan.addEventListener('click', dispararToggle);
+            btnToggleSpan.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Enter' || ev.key === ' ') dispararToggle(ev);
+            });
+        }
 
         card.addEventListener('click', () => {
             agregarProducto(prod);
@@ -1437,6 +1615,10 @@ const renderizarCatalogoPOS = () => {
 };
 
 const agregarProducto = (prod, cantidad = 1) => {
+    if (prod?.agotado_hoy) {
+        mostrarToast(`"${prod.nombre}" figura agotado por hoy. Rehabilitalo si volvió a estar disponible.`, 'advertencia');
+        return;
+    }
     estadoApp.carrito = agregarProductoAlCarrito(estadoApp.carrito, prod, cantidad);
     renderizarCarritoTicket();
     reproducirSonido(obtenerSonidoParaEvento('carrito.agregado'));
@@ -1446,6 +1628,43 @@ const agregarProducto = (prod, cantidad = 1) => {
         inputLaser.value = '';
         inputLaser.focus();
     }
+};
+
+const actualizarCalculadoraVueltoUI = () => {
+    const bloque = $('bloque-calculadora-vuelto');
+    const input = $('input-efectivo-recibido');
+    const resultadoEl = $('resultado-vuelto-pos');
+    if (!bloque || !resultadoEl) return;
+
+    const metodoRadio = document.querySelector('input[name="medio_pago_radio"]:checked');
+    const metodoPago = metodoRadio ? metodoRadio.value : 'EFECTIVO';
+    const esEfectivo = metodoPago === 'EFECTIVO';
+    bloque.style.display = esEfectivo ? 'flex' : 'none';
+    if (!esEfectivo) return;
+
+    const resumen = calcularResumenCarrito(estadoApp.carrito);
+    const calculo = calcularVueltoEfectivo(resumen.totalCentavos, input ? input.value : '');
+    resultadoEl.classList.remove('exito', 'peligro');
+
+    if (calculo.estado === 'vacio') {
+        resultadoEl.textContent = 'Ingresá el monto recibido para calcular el vuelto.';
+    } else if (calculo.estado === 'invalido') {
+        resultadoEl.classList.add('peligro');
+        resultadoEl.textContent = 'Ingresá un monto válido mayor o igual a cero.';
+    } else if (calculo.estado === 'sin_total') {
+        resultadoEl.textContent = 'Agregá productos al ticket para calcular el vuelto.';
+    } else if (calculo.estado === 'insuficiente') {
+        resultadoEl.classList.add('peligro');
+        resultadoEl.textContent = `Faltan ${formatearMoneda(calculo.faltanteDecimal)}`;
+    } else {
+        resultadoEl.classList.add('exito');
+        resultadoEl.textContent = `Vuelto: ${formatearMoneda(calculo.vueltoDecimal)}`;
+    }
+};
+
+const limpiarCalculadoraVuelto = () => {
+    if ($('input-efectivo-recibido')) $('input-efectivo-recibido').value = '';
+    actualizarCalculadoraVueltoUI();
 };
 
 const renderizarCarritoTicket = () => {
@@ -1464,6 +1683,7 @@ const renderizarCarritoTicket = () => {
             </tr>
         `;
         totalEl.textContent = '$ 0,00';
+        actualizarCalculadoraVueltoUI();
         return;
     }
 
@@ -1528,6 +1748,7 @@ const renderizarCarritoTicket = () => {
 
     const resumen = calcularResumenCarrito(estadoApp.carrito);
     totalEl.textContent = formatearMoneda(resumen.totalDecimal);
+    actualizarCalculadoraVueltoUI();
 };
 
 const registrarCobroEnColaOffline = (payload, resumen, metodoPago) => {
@@ -1553,6 +1774,7 @@ const registrarCobroEnColaOffline = (payload, resumen, metodoPago) => {
 
     estadoApp.carrito = [];
     renderizarCarritoTicket();
+    limpiarCalculadoraVuelto();
     if ($('estado-caja')) {
         $('estado-caja').textContent = 'Sin conexión: la venta quedó guardada y se enviará sola.';
     }
@@ -1648,6 +1870,7 @@ const cobrarTicketVenta = async () => conCargando($('btn-cobrar-ticket'), async 
             mostrarModalTicketTermico(data, resumen, metodoPago);
             estadoApp.carrito = [];
             renderizarCarritoTicket();
+            limpiarCalculadoraVuelto();
             cargarTurnoActivo();
             if (usuarioTienePermiso(estadoApp.usuario, 'insumos.ver')) {
                 cargarInsumos();
@@ -2039,15 +2262,66 @@ const abrirModalAjustarStock = (insumo) => {
     modal.style.display = 'flex';
 };
 
+const actualizarCabecerasOrdenTabla = (
+    selectorBotones,
+    ordenActual = { columna: 'nombre', direccion: 'asc' },
+    { columnasDeshabilitadas = [] } = {}
+) => {
+    const { columna, direccion } = ordenActual || {};
+    document.querySelectorAll(selectorBotones).forEach((btn) => {
+        const colBtn = btn.dataset.ordenColumna || '';
+        const deshabilitada = columnasDeshabilitadas.includes(colBtn);
+        btn.disabled = deshabilitada;
+        const esActiva = !deshabilitada && colBtn === columna;
+        const etiqueta = btn.querySelector('span')?.textContent?.trim() || colBtn;
+        btn.classList.toggle('activo', esActiva);
+
+        const th = btn.closest('th');
+        if (th) {
+            th.setAttribute(
+                'aria-sort',
+                esActiva ? (direccion === 'desc' ? 'descending' : 'ascending') : 'none'
+            );
+        }
+
+        const icono = btn.querySelector('.icono-orden-columna');
+        if (icono) {
+            icono.textContent = deshabilitada
+                ? ''
+                : esActiva
+                  ? direccion === 'desc'
+                      ? '▼'
+                      : '▲'
+                  : '⇅';
+        }
+
+        if (deshabilitada) {
+            btn.title = 'Columna confidencial';
+        } else {
+            const proximaDir = esActiva && direccion === 'asc' ? 'descendente' : 'ascendente';
+            btn.title = `Ordenar por ${etiqueta} (${proximaDir})`;
+        }
+    });
+};
+
 const renderizarTablaInsumos = () => {
     const tbody = $('tabla-insumos-body');
     const avisoBanner = $('aviso-stock-bajo-insumos');
     const thAcciones = $('th-insumos-acciones');
+    const btnSoloBajo = $('btn-filtro-insumos-stock-bajo');
     const puedeEditar = usuarioTienePermiso(estadoApp.usuario, 'insumos.editar');
     if (thAcciones) thAcciones.style.display = puedeEditar ? '' : 'none';
+    actualizarCabecerasOrdenTabla('#subtab-insumos .btn-orden-columna', estadoApp.ordenInsumos);
+
+    const resumen = obtenerResumenStockBajo(estadoApp.insumos);
+    if (btnSoloBajo) {
+        btnSoloBajo.classList.toggle('activo', Boolean(estadoApp.filtrosInsumos.soloStockBajo));
+        btnSoloBajo.setAttribute('aria-pressed', estadoApp.filtrosInsumos.soloStockBajo ? 'true' : 'false');
+        btnSoloBajo.textContent =
+            resumen.totalBajos > 0 ? `Solo stock bajo (${resumen.totalBajos})` : 'Solo stock bajo';
+    }
 
     if (avisoBanner) {
-        const resumen = obtenerResumenStockBajo(estadoApp.insumos);
         if (resumen.totalBajos > 0) {
             const nombres = resumen.insumosBajos
                 .slice(0, 4)
@@ -2074,7 +2348,14 @@ const renderizarTablaInsumos = () => {
         return;
     }
 
-    for (const ins of estadoApp.insumos) {
+    const insumosFiltrados = filtrarInsumosInventario(estadoApp.insumos, estadoApp.filtrosInsumos);
+    if (insumosFiltrados.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="${columnas}" class="col-centro text-muted py-4">No hay insumos que coincidan con el filtro aplicado.</td></tr>`;
+        return;
+    }
+
+    const insumosOrdenados = ordenarInsumosInventario(insumosFiltrados, estadoApp.ordenInsumos);
+    for (const ins of insumosOrdenados) {
         const estadoStock = evaluarEstadoStockInsumo(ins);
         const stockActualTxt = formatearCantidadStock(ins.stock_actual, ins.unidad_base);
         const stockMinTxt =
@@ -2083,8 +2364,10 @@ const renderizarTablaInsumos = () => {
                 : 'Sin definir';
 
         let badgeEstadoHtml = '<span class="badge-estado-verde">Normal</span>';
-        if (estadoStock.nivel === 'bajo') {
-            badgeEstadoHtml = '<span class="badge-traza peligro">Stock bajo</span>';
+        if (estadoStock.nivel === 'agotado') {
+            badgeEstadoHtml = '<span class="badge-traza peligro">Stock agotado</span>';
+        } else if (estadoStock.nivel === 'bajo') {
+            badgeEstadoHtml = '<span class="badge-traza advertencia">Stock bajo</span>';
         } else if (estadoStock.nivel === 'sin_minimo') {
             badgeEstadoHtml = '<span class="text-muted">Sin mínimo</span>';
         } else if (estadoStock.nivel === 'inactivo') {
@@ -2092,7 +2375,9 @@ const renderizarTablaInsumos = () => {
         }
 
         const tr = document.createElement('tr');
-        if (estadoStock.esBajo) {
+        if (estadoStock.esCritico) {
+            tr.classList.add('fila-stock-agotado');
+        } else if (estadoStock.esBajo) {
             tr.classList.add('fila-stock-bajo');
         }
         const accionHtml = puedeEditar
@@ -2126,7 +2411,8 @@ const poblarSelectoresInsumos = () => {
     for (const sel of selectores) {
         const valorPrevio = sel.value;
         sel.innerHTML = '';
-        for (const ins of estadoApp.insumos) {
+        const insumosOrdenados = ordenarInsumosInventario(estadoApp.insumos, estadoApp.ordenInsumos);
+    for (const ins of insumosOrdenados) {
             const opt = document.createElement('option');
             opt.value = ins.id;
             opt.textContent = `${ins.nombre} (Unidad base: ${ins.unidad_base})`;
@@ -3218,6 +3504,135 @@ const abrirModalEditarPrecioProducto = (producto) => {
     modal.style.display = 'flex';
 };
 
+const toggleAgotadoProducto = async (producto) => {
+    if (!producto?.id) return;
+    try {
+        const res = await fetchConSesion(
+            `${estadoApp.djangoUrl}/api/productos/${producto.id}/toggle-agotado/`,
+            {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${estadoApp.tokenJwt}`,
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({}),
+            }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+            const agotado = Boolean(data?.agotado_hoy);
+            mostrarToast(
+                agotado
+                    ? `"${producto.nombre}" marcado como agotado por hoy.`
+                    : `"${producto.nombre}" rehabilitado para la venta.`,
+                agotado ? 'advertencia' : 'exito'
+            );
+            await cargarCatalogo();
+        } else {
+            mostrarToast(extraerMensajeErrorApi(data, 'No se pudo cambiar el estado del producto.'), 'peligro');
+        }
+    } catch {
+        mostrarToast(mensajeErrorParaUsuario(0), 'peligro');
+    }
+};
+
+/**
+ * Consulta en backend-node los últimos 15 cambios de costo de la receta
+ * y renderiza la línea de tiempo SVG + tabla de variaciones (5.3).
+ */
+const cargarHistorialCostosProducto = async (producto) => {
+    const panel = $('panel-historial-costos-receta');
+    const svgCont = $('receta-historial-svg');
+    const tbody = $('tabla-historial-costos-body');
+    const badge = $('historial-costos-resumen-badge');
+    if (!panel || !svgCont || !tbody || !producto?.id) return;
+
+    const esCajero = estadoApp.usuario?.rol === 'CAJERO';
+    const puedeVerCostos = !esCajero && usuarioTienePermiso(estadoApp.usuario, 'recetas.ver_costos');
+    if (!puedeVerCostos) {
+        panel.style.display = 'none';
+        return;
+    }
+
+    panel.style.display = 'flex';
+    const idCarga = siguienteIdCarga(estadoApp.idCargaHistorialCostos);
+    estadoApp.idCargaHistorialCostos = idCarga;
+
+    svgCont.innerHTML = '<p class="grafico-vacio">Cargando historial de costos…</p>';
+    tbody.innerHTML = '';
+    if (badge) badge.textContent = 'Consultando…';
+
+    if (sinConexionReal() || !estadoApp.tokenJwt) {
+        svgCont.innerHTML = '<p class="grafico-vacio">Disponible al conectarse con el servidor.</p>';
+        if (badge) badge.textContent = 'Sin conexión';
+        return;
+    }
+
+    try {
+        const res = await fetchConSesion(
+            `${estadoApp.nodeUrl}/api/productos/${producto.id}/resumen-costo?limite=15`,
+            { headers: { Authorization: `Bearer ${estadoApp.tokenJwt}` } }
+        );
+        if (!esCargaVigente(idCarga, estadoApp.idCargaHistorialCostos)) return;
+        if (!res.ok) {
+            svgCont.innerHTML = '<p class="grafico-vacio">No se pudo obtener el historial de costos desde Node.</p>';
+            if (badge) badge.textContent = 'No disponible';
+            return;
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!esCargaVigente(idCarga, estadoApp.idCargaHistorialCostos)) return;
+
+        const historial = Array.isArray(data?.historialReciente) ? data.historialReciente : [];
+        svgCont.innerHTML = generarSvgEvolucionCostos(historial);
+        if (badge) {
+            badge.textContent =
+                historial.length === 1
+                    ? '1 actualización'
+                    : `${historial.length} actualizaciones`;
+        }
+
+        if (historial.length === 0) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="5" class="col-centro text-muted py-4">Sin movimientos históricos de costo para este producto.</td>
+                </tr>
+            `;
+            return;
+        }
+
+        for (const reg of historial) {
+            const tr = document.createElement('tr');
+            const fechaTexto = reg?.createdAt
+                ? new Date(reg.createdAt).toLocaleString('es-AR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hourCycle: 'h23',
+                  })
+                : '-';
+            const variacion = formatearVariacionCostoPct(reg?.costoAnterior, reg?.costoNuevo);
+            const claseVar = variacion.startsWith('+') && variacion !== '+0.0%'
+                ? 'text-peligro'
+                : variacion.startsWith('-')
+                  ? 'text-exito'
+                  : '';
+            tr.innerHTML = `
+                <td class="col-texto">${escaparHtml(fechaTexto)}</td>
+                <td class="col-texto">${escaparHtml(reg?.motivo || 'Recálculo de costo')}</td>
+                <td class="col-numero">${formatearMoneda(reg?.costoAnterior || 0)}</td>
+                <td class="col-numero font-bold">${formatearMoneda(reg?.costoNuevo || 0)}</td>
+                <td class="col-numero font-bold ${claseVar}">${escaparHtml(variacion)}</td>
+            `;
+            tbody.appendChild(tr);
+        }
+    } catch {
+        if (!esCargaVigente(idCarga, estadoApp.idCargaHistorialCostos)) return;
+        svgCont.innerHTML = '<p class="grafico-vacio">Historial histórico momentáneamente no disponible.</p>';
+        if (badge) badge.textContent = 'Sin respuesta';
+    }
+};
+
 const renderizarTablaRecetas = () => {
     actualizarVisibilidadGestionRecetas();
 
@@ -3237,8 +3652,29 @@ const renderizarTablaRecetas = () => {
     const esCajero = estadoApp.usuario?.rol === 'CAJERO';
     const puedeVerCostos = !esCajero && usuarioTienePermiso(estadoApp.usuario, 'recetas.ver_costos');
     const puedeEditar = usuarioTienePermiso(estadoApp.usuario, 'recetas.editar');
+    const puedeToggleAgotado =
+        puedeEditar || usuarioTienePermiso(estadoApp.usuario, 'ventas.cobrar_ticket');
 
-    for (const p of estadoApp.catalogo) {
+    actualizarCabecerasOrdenTabla('#vista-recetas .btn-orden-columna', estadoApp.ordenRecetas, {
+        columnasDeshabilitadas: puedeVerCostos ? [] : COLUMNAS_CONFIDENCIALES_RECETAS,
+    });
+
+    const productosOrdenados = filtrarYOrdenarRecetas(estadoApp.catalogo, {
+        texto: estadoApp.filtroRecetasTexto,
+        orden: estadoApp.ordenRecetas,
+        puedeVerCostos,
+    });
+
+    if (productosOrdenados.length === 0) {
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="8" class="col-centro text-muted py-4">No hay productos que coincidan con la búsqueda.</td>
+            </tr>
+        `;
+        return;
+    }
+
+    for (const p of productosOrdenados) {
         const tr = document.createElement('tr');
 
         const precio = Number(p.precio_venta) || 0;
@@ -3303,12 +3739,19 @@ const renderizarTablaRecetas = () => {
         const btnEditarPrecioHtml = puedeEditar
             ? `<button type="button" class="btn-refrescar-mini btn-editar-precio-producto" data-id="${escaparHtml(p.id)}" title="Editar precio de venta">Editar precio</button>`
             : '';
+        const badgeAgotadoHtml = p.agotado_hoy
+            ? '<span class="carta-publica-badge-agotado">Agotado hoy</span>'
+            : '';
+        const btnToggleAgotadoHtml = puedeToggleAgotado
+            ? `<button type="button" class="btn-refrescar-mini btn-toggle-agotado-receta" data-id="${escaparHtml(p.id)}">${p.agotado_hoy ? 'Rehabilitar' : 'Agotado hoy'}</button>`
+            : '';
 
         tr.innerHTML = `
             <td class="col-texto">
-                <div style="display: flex; align-items: center; gap: 0.65rem;">
+                <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
                     <span style="display: inline-flex; color: var(--color-ambar);">${obtenerIconoProducto(p.nombre)}</span>
                     <strong>${escaparHtml(p.nombre)}</strong>
+                    ${badgeAgotadoHtml}
                 </div>
             </td>
             <td class="col-centro"><span class="producto-codigo-badge">${escaparHtml(p.codigo_barras || 'S/C')}</span></td>
@@ -3326,6 +3769,7 @@ const renderizarTablaRecetas = () => {
                         ${SVG_ICONOS.refrescar}
                         <span>Recalcular</span>
                     </button>
+                    ${btnToggleAgotadoHtml}
                     ${btnEditarPrecioHtml}
                 </div>
             </td>
@@ -3333,18 +3777,23 @@ const renderizarTablaRecetas = () => {
 
         tr.style.cursor = 'pointer';
         tr.addEventListener('click', () => {
-            mostrarDesgloseReceta(p);
+            mostrarDesgloseReceta(p, { desplazar: true });
         });
 
         tr.querySelector('.btn-ver-receta-producto')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            mostrarDesgloseReceta(p);
+            mostrarDesgloseReceta(p, { desplazar: true });
         });
 
         const btnRecalcular = tr.querySelector('.btn-recalcular-producto');
         btnRecalcular?.addEventListener('click', async (e) => {
             e.stopPropagation();
             await conCargando(btnRecalcular, () => recalcularProducto(p.id));
+        });
+
+        tr.querySelector('.btn-toggle-agotado-receta')?.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            await toggleAgotadoProducto(p);
         });
 
         tr.querySelector('.btn-editar-precio-producto')?.addEventListener('click', (e) => {
@@ -3405,7 +3854,7 @@ const eliminarRecetaItem = async (itemId) => {
     }
 };
 
-const mostrarDesgloseReceta = (producto) => {
+const mostrarDesgloseReceta = (producto, { desplazar = false } = {}) => {
     const panel = $('panel-desglose-receta');
     const titulo = $('receta-detalle-nombre');
     const tbody = $('tabla-receta-items-body');
@@ -3531,6 +3980,53 @@ const mostrarDesgloseReceta = (producto) => {
     }
 
     renderizarPanelSugerenciaYCompetencia(producto);
+
+    // Poblar ficha de Carta Digital Pública y estado "Agotado hoy" (4.1 y 4.2)
+    const panelFicha = $('panel-ficha-carta-producto');
+    if (panelFicha) {
+        if ($('input-ficha-carta-categoria')) {
+            $('input-ficha-carta-categoria').value = producto.categoria || '';
+            $('input-ficha-carta-categoria').disabled = !puedeEditar;
+        }
+        if ($('input-ficha-carta-imagen')) {
+            $('input-ficha-carta-imagen').value = producto.imagen_url || '';
+            $('input-ficha-carta-imagen').disabled = !puedeEditar;
+        }
+        if ($('input-ficha-carta-descripcion')) {
+            $('input-ficha-carta-descripcion').value = producto.descripcion_corta || '';
+            $('input-ficha-carta-descripcion').disabled = !puedeEditar;
+        }
+        const tagsActuales = new Set(Array.isArray(producto.etiquetas) ? producto.etiquetas : []);
+        document.querySelectorAll('#ficha-carta-etiquetas-checks input[type="checkbox"]').forEach((chk) => {
+            chk.checked = tagsActuales.has(chk.value);
+            chk.disabled = !puedeEditar;
+        });
+        if ($('btn-guardar-ficha-carta')) {
+            $('btn-guardar-ficha-carta').style.display = puedeEditar ? '' : 'none';
+        }
+        const btnAgotadoDetalle = $('btn-toggle-agotado-detalle');
+        const puedeToggleDetalle =
+            puedeEditar || usuarioTienePermiso(estadoApp.usuario, 'ventas.cobrar_ticket');
+        if (btnAgotadoDetalle) {
+            btnAgotadoDetalle.style.display = puedeToggleDetalle ? '' : 'none';
+            btnAgotadoDetalle.textContent = producto.agotado_hoy
+                ? 'Rehabilitar en carta'
+                : 'Marcar agotado hoy';
+        }
+    }
+
+    cargarHistorialCostosProducto(producto);
+
+    if (desplazar) {
+        const desplazarAlPanel = () => {
+            panel.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        };
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(desplazarAlPanel);
+        } else {
+            desplazarAlPanel();
+        }
+    }
 };
 
 const eliminarPrecioCompetencia = async (refId) => {
@@ -3763,6 +4259,103 @@ const recalcularTodaLaCarta = async () => {
     await cargarCatalogo();
 };
 
+/**
+ * Calcula y renderiza en modal la lista sugerida de compras de reposición (3.1).
+ */
+const cargarSugerenciaReposicion = async ({ diasAnalisis = 14, diasCobertura = 7 } = {}) => {
+    const tbody = $('tabla-sugerencia-reposicion-body');
+    const resumenEl = $('reposicion-resumen-texto');
+    const totalEl = $('reposicion-costo-total');
+    const btnCopiar = $('btn-copiar-reposicion-whatsapp');
+    if (!tbody) return;
+
+    tbody.innerHTML = construirFilasCargandoTabla(6, 'Analizando consumo y mínimos…', 3);
+    if (resumenEl) resumenEl.textContent = 'Calculando sugerencia…';
+    if (totalEl) totalEl.textContent = '$ 0,00';
+    if (btnCopiar) btnCopiar.disabled = true;
+
+    try {
+        const params = new URLSearchParams({
+            dias_analisis: String(diasAnalisis),
+            dias_cobertura: String(diasCobertura),
+        });
+        const res = await fetchConSesion(
+            `${estadoApp.djangoUrl}/api/insumos/sugerencia-reposicion/?${params.toString()}`,
+            { headers: { Authorization: `Bearer ${estadoApp.tokenJwt}` } }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            tbody.innerHTML = '';
+            if (resumenEl) resumenEl.textContent = extraerMensajeErrorApi(data, 'No se pudo calcular la sugerencia.');
+            estadoApp.sugerenciaReposicionActual = null;
+            return;
+        }
+
+        estadoApp.sugerenciaReposicionActual = data;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        if (totalEl) totalEl.textContent = formatearMoneda(data?.costo_total_estimado || 0);
+
+        if (items.length === 0) {
+            if (resumenEl) {
+                resumenEl.textContent = 'Todo el inventario está por encima del stock mínimo.';
+            }
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="6" class="col-centro text-muted py-4">No hay insumos por debajo del stock mínimo.</td>
+                </tr>
+            `;
+            if (btnCopiar) btnCopiar.disabled = false;
+            return;
+        }
+
+        if (resumenEl) {
+            resumenEl.textContent = `${items.length} insumo(s) críticos · cobertura ${data.dias_cobertura} días (consumo de ${data.dias_analisis} días)`;
+        }
+        if (btnCopiar) btnCopiar.disabled = false;
+
+        tbody.innerHTML = '';
+        for (const item of items) {
+            const tr = document.createElement('tr');
+            const badgeNivel =
+                item.nivel === 'agotado'
+                    ? '<span class="carta-publica-badge-agotado">Agotado</span>'
+                    : '<span class="badge-suave-neutro">Stock bajo</span>';
+            tr.innerHTML = `
+                <td class="col-texto">
+                    <strong>${escaparHtml(item.nombre)}</strong>
+                    ${badgeNivel}
+                </td>
+                <td class="col-numero">${escaparHtml(formatearCantidadStock(item.stock_actual, item.unidad_base))} / ${escaparHtml(formatearCantidadStock(item.stock_minimo, item.unidad_base))}</td>
+                <td class="col-numero">${escaparHtml(formatearCantidadStock(item.consumo_diario_promedio, item.unidad_base))}/d</td>
+                <td class="col-numero font-bold text-exito">${escaparHtml(formatearCantidadStock(item.cantidad_sugerida, item.unidad_base))}</td>
+                <td class="col-texto">${escaparHtml(item.ultimo_proveedor || '-')}</td>
+                <td class="col-numero font-bold">${formatearMoneda(item.costo_estimado || 0)}</td>
+            `;
+            tbody.appendChild(tr);
+        }
+    } catch {
+        tbody.innerHTML = '';
+        if (resumenEl) resumenEl.textContent = mensajeErrorParaUsuario(0);
+        estadoApp.sugerenciaReposicionActual = null;
+    }
+};
+
+/**
+ * Renderiza gráficos SVG offline en Reportes & Finanzas (5.2).
+ */
+const renderizarGraficosReportes = (ventas = []) => {
+    const { evolucionDiaria, mediosPago, franjasHorarias } = construirDatosGraficosReportes(ventas);
+    if ($('grafico-ventas-diarias')) {
+        $('grafico-ventas-diarias').innerHTML = generarSvgBarrasDiarias(evolucionDiaria);
+    }
+    if ($('grafico-medios-pago')) {
+        $('grafico-medios-pago').innerHTML = generarSvgMediosPago(mediosPago);
+    }
+    if ($('grafico-franjas-horarias')) {
+        $('grafico-franjas-horarias').innerHTML = generarSvgFranjasHorarias(franjasHorarias);
+    }
+};
+
 // ============================================================
 // MÓDULO 5: REPORTES, TRAZABILIDAD, FINANZAS Y PUNTO DE EQUILIBRIO
 // ============================================================
@@ -3812,6 +4405,10 @@ const renderizarTablaTrazabilidad = () => {
     if ($('tab-count-caja')) $('tab-count-caja').textContent = String(conteos.caja);
 
     actualizarIndicadorRangoReportes(fechaDesde, fechaHasta, conteos.total);
+    actualizarCabecerasOrdenTabla(
+        '#tabla-trazabilidad-reportes .btn-orden-columna',
+        estadoApp.ordenTrazabilidad
+    );
 
     if (!tbody) return;
     const filtrados = categoriaActiva === 'todos'
@@ -3827,8 +4424,9 @@ const renderizarTablaTrazabilidad = () => {
         return;
     }
 
+    const ordenados = ordenarRegistrosTrazabilidad(filtrados, estadoApp.ordenTrazabilidad);
     tbody.innerHTML = '';
-    for (const item of filtrados) {
+    for (const item of ordenados) {
         const tr = document.createElement('tr');
         const fechaTexto = item.fechaIso
             ? new Date(item.fechaIso).toLocaleString('es-AR', {
@@ -4059,6 +4657,8 @@ export const cargarTrazabilidadReportes = async (fechaDesde = '', fechaHasta = '
         };
     } finally {
         if (esCargaVigente(idCarga, estadoApp.idCargaReportes)) {
+            estadoApp.ventasUltimoReporte = ventas;
+            renderizarGraficosReportes(ventas);
             renderizarTablaTrazabilidad();
         }
     }
@@ -5143,6 +5743,73 @@ export const cargarConfiguracionFiscal = async () => {
     } catch {
         // Fallback offline
     }
+
+    if (esDuenio) {
+        await cargarContactoLocal();
+    }
+};
+
+export const cargarContactoLocal = async () => {
+    if (!estadoApp.tokenJwt || !puedeConfigurarLocal(estadoApp.usuario)) return;
+    try {
+        const res = await fetchConSesion(
+            `${estadoApp.djangoUrl}/api/configuracion-local/contacto/`,
+            { headers: { 'Content-Type': 'application/json' } }
+        );
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        if ($('input-contacto-horarios')) {
+            $('input-contacto-horarios').value = data?.horarios_atencion || '';
+        }
+        if ($('input-contacto-whatsapp')) {
+            $('input-contacto-whatsapp').value = data?.whatsapp_numero || '';
+        }
+        if ($('input-contacto-instagram')) {
+            $('input-contacto-instagram').value = data?.instagram_url || '';
+        }
+    } catch {
+        // Fallback offline
+    }
+};
+
+const guardarContactoLocal = async () => {
+    if (!puedeConfigurarLocal(estadoApp.usuario)) return;
+    const horariosAtencion = ($('input-contacto-horarios')?.value || '').trim();
+    const whatsappNumero = ($('input-contacto-whatsapp')?.value || '').trim();
+    const instagramUrl = ($('input-contacto-instagram')?.value || '').trim();
+
+    try {
+        const res = await fetchConSesion(
+            `${estadoApp.djangoUrl}/api/configuracion-local/contacto/`,
+            {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    horarios_atencion: horariosAtencion,
+                    whatsapp_numero: whatsappNumero,
+                    instagram_url: instagramUrl,
+                }),
+            }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+            if ($('input-contacto-horarios')) {
+                $('input-contacto-horarios').value = data?.horarios_atencion || '';
+            }
+            if ($('input-contacto-whatsapp')) {
+                $('input-contacto-whatsapp').value = data?.whatsapp_numero || '';
+            }
+            if ($('input-contacto-instagram')) {
+                $('input-contacto-instagram').value = data?.instagram_url || '';
+            }
+            mostrarToast(data?.mensaje || 'Datos de contacto actualizados.', 'exito');
+        } else {
+            const msgApi = extraerMensajeErrorApi(data, data?.mensaje || '');
+            mostrarToast(mensajeErrorParaUsuario(res.status, msgApi), 'peligro');
+        }
+    } catch {
+        mostrarToast(mensajeErrorParaUsuario(0), 'peligro');
+    }
 };
 
 const guardarCondicionFiscal = async () => {
@@ -5200,6 +5867,7 @@ const cargarDatosIniciales = async () => {
     if (seccionesVisibles.includes('personal')) {
         await cargarPersonal();
     }
+    await cargarAlertasPersistentes();
     actualizarIndicadorColaOffline();
 };
 
@@ -5470,6 +6138,29 @@ const inicializarEventosDOM = () => {
     $('btn-cerrar-monitor')?.addEventListener('click', () => {
         actualizarEstadoMonitor(false);
     });
+    $('btn-limpiar-notificaciones')?.addEventListener('click', async () => {
+        estadoApp.contadores.ventas = 0;
+        estadoApp.contadores.alertasMargen = 0;
+        estadoApp.contadores.alertasStock = 0;
+        actualizarBadgesNotificacionesUI();
+        document.querySelectorAll('#lista-eventos-vivo .evento-item').forEach((li) => {
+            li.classList.add('leida');
+        });
+        if (estadoApp.tokenJwt && !sinConexionReal()) {
+            try {
+                await fetchConSesion(`${estadoApp.djangoUrl}/api/alertas/marcar-leidas/`, {
+                    method: 'POST',
+                    headers: {
+                        Authorization: `Bearer ${estadoApp.tokenJwt}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({}),
+                });
+            } catch {
+                // La interfaz ya quedó marcada como leída localmente
+            }
+        }
+    });
 
     // 6. Lector Láser y Búsqueda en POS
     $('input-codigo-barras')?.addEventListener('keydown', (e) => {
@@ -5522,10 +6213,11 @@ const inicializarEventosDOM = () => {
     $('btn-limpiar-carrito')?.addEventListener('click', () => {
         estadoApp.carrito = [];
         renderizarCarritoTicket();
+        limpiarCalculadoraVuelto();
         mostrarToast('Ticket vaciado.', 'info');
     });
 
-    // 9. Radios de Medios de Pago
+    // 9. Radios de Medios de Pago y Calculadora de Vuelto (1.1)
     const sincronizarChipsMedioPago = (valorSeleccionado) => {
         document.querySelectorAll('.metodo-pago-chip').forEach((chip) => chip.classList.remove('activo'));
         const radioMatch = Array.from(document.querySelectorAll('input[name="medio_pago_radio"]')).find(
@@ -5535,6 +6227,7 @@ const inicializarEventosDOM = () => {
             radioMatch.checked = true;
             radioMatch.closest('.metodo-pago-chip')?.classList.add('activo');
         }
+        actualizarCalculadoraVueltoUI();
     };
 
     document.querySelectorAll('input[name="medio_pago_radio"]').forEach((radio) => {
@@ -5546,6 +6239,28 @@ const inicializarEventosDOM = () => {
 
     $('select-metodo-pago')?.addEventListener('change', (e) => {
         sincronizarChipsMedioPago(e.target.value);
+    });
+
+    $('input-efectivo-recibido')?.addEventListener('input', () => {
+        actualizarCalculadoraVueltoUI();
+    });
+
+    $('btn-limpiar-vuelto')?.addEventListener('click', () => {
+        limpiarCalculadoraVuelto();
+    });
+
+    document.querySelectorAll('.btn-vuelto-rapido[data-vuelto-modo], .btn-vuelto-rapido[data-vuelto-monto]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const input = $('input-efectivo-recibido');
+            if (!input) return;
+            if (btn.dataset.vueltoModo === 'exacto') {
+                const resumen = calcularResumenCarrito(estadoApp.carrito);
+                input.value = resumen.totalCentavos > 0 ? resumen.totalDecimal : '';
+            } else if (btn.dataset.vueltoMonto) {
+                input.value = btn.dataset.vueltoMonto;
+            }
+            actualizarCalculadoraVueltoUI();
+        });
     });
 
     // 10. Modales de Impresión de Ticket Térmico
@@ -6071,10 +6786,15 @@ Flete y entrega a local: $4500`;
         });
     });
 
-    // 17b. Configuración fiscal del local (exclusivo Dueño)
+    // 17b. Configuración fiscal y datos de contacto del local (exclusivo Dueño)
     $('form-configuracion-fiscal')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         await conCargando($('btn-guardar-condicion-fiscal'), guardarCondicionFiscal);
+    });
+
+    $('form-contacto-local')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await conCargando($('btn-guardar-contacto-local'), guardarContactoLocal);
     });
 
     // 18. Recalcular toda la carta y Gestión de Productos / Recetas
@@ -6143,6 +6863,9 @@ Flete y entrega a local: $4500`;
         const precioVenta = $('input-nuevo-producto-precio')?.value;
         const minutosManoObra = $('input-nuevo-producto-minutos')?.value || '0.00';
         const costoHoraManoObra = $('input-nuevo-producto-costo-hora')?.value || '2500.00';
+        const categoria = ($('input-nuevo-producto-categoria')?.value || '').trim();
+        const descripcionCorta = ($('input-nuevo-producto-descripcion')?.value || '').trim();
+        const imagenUrl = ($('input-nuevo-producto-imagen')?.value || '').trim();
 
         if (!nombre) {
             mostrarToast('Ingresá el nombre del producto.', 'advertencia');
@@ -6164,6 +6887,9 @@ Flete y entrega a local: $4500`;
                         precio_venta: precioVenta,
                         minutos_mano_obra: minutosManoObra,
                         costo_hora_mano_obra: costoHoraManoObra,
+                        categoria,
+                        descripcion_corta: descripcionCorta,
+                        imagen_url: imagenUrl,
                     }),
                 });
                 const data = await res.json().catch(() => ({}));
@@ -6707,6 +7433,139 @@ Flete y entrega a local: $4500`;
 
         const motivo = ($('input-baja-empleado-motivo')?.value || '').trim();
         await conCargando($('btn-confirmar-baja-empleado'), () => toggleEstadoUsuario(u, motivo));
+    });
+
+    document.querySelectorAll('#subtab-insumos .btn-orden-columna').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const columna = btn.dataset.ordenColumna || '';
+            estadoApp.ordenInsumos = siguienteOrdenTabla(estadoApp.ordenInsumos, columna);
+            renderizarTablaInsumos();
+        });
+    });
+
+    $('input-buscar-insumos')?.addEventListener('input', (e) => {
+        estadoApp.filtrosInsumos.texto = e.target.value || '';
+        renderizarTablaInsumos();
+    });
+
+    $('btn-filtro-insumos-stock-bajo')?.addEventListener('click', () => {
+        estadoApp.filtrosInsumos.soloStockBajo = !estadoApp.filtrosInsumos.soloStockBajo;
+        renderizarTablaInsumos();
+    });
+
+    $('input-buscar-recetas')?.addEventListener('input', (e) => {
+        estadoApp.filtroRecetasTexto = e.target.value || '';
+        renderizarTablaRecetas();
+    });
+
+    document.querySelectorAll('#vista-recetas .btn-orden-columna').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            if (btn.disabled) return;
+            const columna = btn.dataset.ordenColumna || '';
+            estadoApp.ordenRecetas = siguienteOrdenTabla(
+                estadoApp.ordenRecetas,
+                columna,
+                COLUMNAS_ORDEN_RECETAS,
+                'nombre'
+            );
+            renderizarTablaRecetas();
+        });
+    });
+
+    document.querySelectorAll('#tabla-trazabilidad-reportes .btn-orden-columna').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const columna = btn.dataset.ordenColumna || '';
+            estadoApp.ordenTrazabilidad = siguienteOrdenTabla(
+                estadoApp.ordenTrazabilidad,
+                columna,
+                COLUMNAS_ORDEN_TRAZABILIDAD,
+                'fechaIso'
+            );
+            renderizarTablaTrazabilidad();
+        });
+    });
+
+    // Ficha de Carta Digital Pública y toggle Agotado hoy (4.1 y 4.2)
+    $('form-ficha-carta-producto')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!usuarioTienePermiso(estadoApp.usuario, 'recetas.editar')) return;
+        const productoId = estadoApp.productoDesgloseId;
+        if (!productoId) return;
+
+        const categoria = ($('input-ficha-carta-categoria')?.value || '').trim();
+        const imagenUrl = ($('input-ficha-carta-imagen')?.value || '').trim();
+        const descripcionCorta = ($('input-ficha-carta-descripcion')?.value || '').trim();
+        const etiquetas = Array.from(
+            document.querySelectorAll('#ficha-carta-etiquetas-checks input[type="checkbox"]:checked')
+        ).map((chk) => chk.value);
+
+        const btnSubmit = e.submitter || $('btn-guardar-ficha-carta');
+        await conCargando(btnSubmit, async () => {
+            try {
+                const res = await fetchConSesion(`${estadoApp.djangoUrl}/api/productos/${productoId}/`, {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${estadoApp.tokenJwt}`,
+                    },
+                    body: JSON.stringify({
+                        categoria,
+                        imagen_url: imagenUrl,
+                        descripcion_corta: descripcionCorta,
+                        etiquetas,
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    mostrarToast('Ficha de carta pública actualizada.', 'exito');
+                    await cargarCatalogo();
+                } else {
+                    mostrarToast(extraerMensajeErrorApi(data, 'No se pudo actualizar la ficha.'), 'peligro');
+                }
+            } catch {
+                mostrarToast(mensajeErrorParaUsuario(0), 'peligro');
+            }
+        });
+    });
+
+    $('btn-toggle-agotado-detalle')?.addEventListener('click', async () => {
+        const producto = estadoApp.catalogo.find(
+            (p) => Number(p.id) === Number(estadoApp.productoDesgloseId)
+        );
+        if (producto) {
+            await toggleAgotadoProducto(producto);
+        }
+    });
+
+    // Sugerencia automática de reposición de stock (3.1)
+    $('btn-sugerencia-reposicion')?.addEventListener('click', async () => {
+        if (!usuarioTienePermiso(estadoApp.usuario, 'insumos.ver')) return;
+        const modal = $('modal-sugerencia-reposicion');
+        if (modal) modal.style.display = 'flex';
+        const diasAnalisis = Number($('input-reposicion-dias-analisis')?.value) || 14;
+        const diasCobertura = Number($('input-reposicion-dias-cobertura')?.value) || 7;
+        await cargarSugerenciaReposicion({ diasAnalisis, diasCobertura });
+    });
+
+    $('form-parametros-reposicion')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const diasAnalisis = Number($('input-reposicion-dias-analisis')?.value) || 14;
+        const diasCobertura = Number($('input-reposicion-dias-cobertura')?.value) || 7;
+        await cargarSugerenciaReposicion({ diasAnalisis, diasCobertura });
+    });
+
+    $('btn-copiar-reposicion-whatsapp')?.addEventListener('click', async () => {
+        const texto = formatearPedidoReposicionWhatsapp(estadoApp.sugerenciaReposicionActual || {});
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(texto);
+                mostrarToast('Lista de reposición copiada para WhatsApp.', 'exito');
+            } else {
+                mostrarToast('Copiá el texto manualmente desde el resumen.', 'advertencia');
+            }
+        } catch {
+            mostrarToast('No se pudo copiar al portapapeles.', 'advertencia');
+        }
     });
 };
 

@@ -19,7 +19,11 @@ import {
     calcularFactorConversionReceta,
     calcularPrecioSugeridoLocal,
     calcularResumenCarrito,
+    calcularVueltoEfectivo,
+    COLUMNAS_ORDEN_RECETAS,
+    COLUMNAS_ORDEN_TRAZABILIDAD,
     construirDictPermisosDesdeSeleccion,
+    construirDatosGraficosReportes,
     construirUrlCartaPublica,
     construirUrlsMapaOpenStreetMap,
     consultarDisponibilidadDemoApi,
@@ -27,6 +31,23 @@ import {
     fechaIsoATexto,
     fechaTextoAIso,
     formatearEntradaFecha,
+    formatearPedidoReposicionWhatsapp,
+    formatearVariacionCostoPct,
+    generarSvgBarrasDiarias,
+    generarSvgEvolucionCostos,
+    generarSvgFranjasHorarias,
+    generarSvgMediosPago,
+    agruparProductosCartaPublica,
+    esUrlImagenCartaSegura,
+    normalizarNumeroWhatsappCarta,
+    normalizarUrlInstagramCarta,
+    resolverContactoCartaPublica,
+    agregarAlCarritoCarta,
+    sincronizarCarritoCartaConCatalogo,
+    calcularResumenCarritoCarta,
+    validarFormularioPedidoCarta,
+    construirTextoPedidoWhatsappCarta,
+    construirUrlPedidoWhatsappCarta,
     crearFetchConSesion,
     CLAVE_COLA_VENTAS_RECHAZADAS,
     CLAVE_SONIDOS_SILENCIADOS,
@@ -56,7 +77,9 @@ import {
     extraerMensajeErrorApi,
     extraerTextoDeDocxBuffer,
     extraerTextoDePdfBuffer,
+    filtrarInsumosInventario,
     filtrarRegistrosPorRangoFechas,
+    filtrarYOrdenarRecetas,
     formatearCentavosADecimal,
     formatearCantidadStock,
     formatearEtiquetaCondicionFiscal,
@@ -81,6 +104,8 @@ import {
     obtenerPermisosInicialesEmpleado,
     obtenerPlantillaRol,
     obtenerResumenStockBajo,
+    ordenarInsumosInventario,
+    ordenarRegistrosTrazabilidad,
     obtenerSonidoParaEvento,
     obtenerUnidadesCompatiblesReceta,
     obtenerVentasOffline,
@@ -99,6 +124,7 @@ import {
     ROLES_PLANTILLAS,
     seccionesVisiblesParaUsuario,
     siguienteIdCarga,
+    siguienteOrdenTabla,
     SONIDOS,
     TAMANO_MAXIMO_ARCHIVO_IMPORTACION_BYTES,
     unificarTrazabilidadRegistros,
@@ -214,9 +240,19 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
                 stockMinimo: '5000',
                 unidadBase: 'ml',
             });
-            expect(evStock.nivel).toBe('peligro');
-            expect(evStock.titulo).toContain('Leche Entera');
+            expect(evStock.nivel).toBe('advertencia');
+            expect(evStock.titulo).toBe('Stock bajo: Leche Entera');
             expect(evStock.detalle).toBe('Disponible: 1.200 ml (mínimo 5.000 ml)');
+
+            const evStockAgotado = formatearEventoTiempoReal('stock.bajo', {
+                nombre: 'Queso Criollo',
+                stockActual: '-50',
+                stockMinimo: '500',
+                unidadBase: 'g',
+            });
+            expect(evStockAgotado.nivel).toBe('peligro');
+            expect(evStockAgotado.titulo).toBe('Stock agotado: Queso Criollo');
+            expect(evStockAgotado.detalle).toBe('Disponible: -50 g (mínimo 500 g)');
 
             const evImp = formatearEventoTiempoReal('importacion.lista', {
                 estado: 'LISTA',
@@ -2679,14 +2715,30 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
     });
 
     describe('Control de stock real y alertas de mínimo (HU12)', () => {
-        it('evaluarEstadoStockInsumo clasifica bajo, normal, sin_minimo e inactivo', () => {
+        it('evaluarEstadoStockInsumo clasifica agotado, bajo, normal, sin_minimo e inactivo', () => {
+            expect(
+                evaluarEstadoStockInsumo({
+                    stock_actual: '0.0000',
+                    stock_minimo: '300.0000',
+                    estado_activo: true,
+                })
+            ).toEqual({ nivel: 'agotado', etiqueta: 'Stock agotado', esBajo: true, esCritico: true });
+
+            expect(
+                evaluarEstadoStockInsumo({
+                    stock_actual: '-10.0000',
+                    stock_minimo: '300.0000',
+                    estado_activo: true,
+                })
+            ).toEqual({ nivel: 'agotado', etiqueta: 'Stock agotado', esBajo: true, esCritico: true });
+
             expect(
                 evaluarEstadoStockInsumo({
                     stock_actual: '216.0000',
                     stock_minimo: '300.0000',
                     estado_activo: true,
                 })
-            ).toEqual({ nivel: 'bajo', etiqueta: 'Stock bajo', esBajo: true });
+            ).toEqual({ nivel: 'bajo', etiqueta: 'Stock bajo', esBajo: true, esCritico: false });
 
             expect(
                 evaluarEstadoStockInsumo({
@@ -2694,7 +2746,7 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
                     stock_minimo: '300.0000',
                     estado_activo: true,
                 })
-            ).toEqual({ nivel: 'ok', etiqueta: 'Normal', esBajo: false });
+            ).toEqual({ nivel: 'ok', etiqueta: 'Normal', esBajo: false, esCritico: false });
 
             expect(
                 evaluarEstadoStockInsumo({
@@ -2702,7 +2754,7 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
                     stock_minimo: '0.0000',
                     estado_activo: true,
                 })
-            ).toEqual({ nivel: 'sin_minimo', etiqueta: 'Sin mínimo', esBajo: false });
+            ).toEqual({ nivel: 'sin_minimo', etiqueta: 'Sin mínimo', esBajo: false, esCritico: false });
 
             expect(
                 evaluarEstadoStockInsumo({
@@ -2710,7 +2762,7 @@ describe('Lógica del Cliente PWA (T3.6 - Tablero, Importación IA y Caja)', () 
                     stock_minimo: '50.0000',
                     estado_activo: false,
                 })
-            ).toEqual({ nivel: 'inactivo', etiqueta: 'Inactivo', esBajo: false });
+            ).toEqual({ nivel: 'inactivo', etiqueta: 'Inactivo', esBajo: false, esCritico: false });
         });
 
         it('formatearCantidadStock y obtenerResumenStockBajo resumen insumos críticos', () => {
@@ -2891,5 +2943,553 @@ describe('pedidosClaveParaAtender', () => {
     test('sin lista o sin usuario no hay pedidos', () => {
         expect(pedidosClaveParaAtender(duenio, null)).toEqual([]);
         expect(pedidosClaveParaAtender(null, equipo)).toEqual([]);
+    });
+});
+
+describe('Ordenamiento de Inventario Base de Insumos', () => {
+    const muestraInsumos = [
+        {
+            id: 19,
+            nombre: 'Azúcar Mascabo Natural',
+            stock_actual: '4280.00',
+            stock_minimo: '1000.00',
+            costo_unitario: '2.50',
+            estado_activo: true,
+        },
+        {
+            id: 4,
+            nombre: 'Queso Criollo',
+            stock_actual: '-930.50',
+            stock_minimo: '500.00',
+            costo_unitario: '27.50',
+            estado_activo: true,
+        },
+        {
+            id: 10,
+            nombre: 'Azúcar blanca',
+            stock_actual: '0.00',
+            stock_minimo: '0.00',
+            costo_unitario: '1.00',
+            estado_activo: true,
+        },
+        {
+            id: 2,
+            nombre: 'Leche Deslactosada',
+            stock_actual: '150.00',
+            stock_minimo: '100.00',
+            costo_unitario: '3.20',
+            estado_activo: false,
+        },
+    ];
+
+    test('siguienteOrdenTabla alterna asc/desc en la misma columna, reinicia en asc al cambiar y resguarda columnas inválidas', () => {
+        expect(siguienteOrdenTabla({ columna: 'nombre', direccion: 'asc' }, 'id')).toEqual({
+            columna: 'id',
+            direccion: 'asc',
+        });
+        expect(siguienteOrdenTabla({ columna: 'id', direccion: 'asc' }, 'id')).toEqual({
+            columna: 'id',
+            direccion: 'desc',
+        });
+        expect(siguienteOrdenTabla({ columna: 'id', direccion: 'desc' }, 'id')).toEqual({
+            columna: 'id',
+            direccion: 'asc',
+        });
+        expect(siguienteOrdenTabla({ columna: 'costo_unitario', direccion: 'desc' }, 'desconocida')).toEqual({
+            columna: 'costo_unitario',
+            direccion: 'desc',
+        });
+    });
+
+    test('ordenarInsumosInventario ordena asc y desc por las 6 columnas sin mutar el array original', () => {
+        const copiaIdsOriginal = muestraInsumos.map((i) => i.id);
+
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'id', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([2, 4, 10, 19]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'id', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([19, 10, 4, 2]);
+
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'nombre', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([10, 19, 2, 4]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'nombre', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([4, 2, 19, 10]);
+
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'stock_actual', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([4, 10, 2, 19]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'stock_actual', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([19, 2, 10, 4]);
+
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'stock_minimo', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([10, 2, 4, 19]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'stock_minimo', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([19, 4, 2, 10]);
+
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'costo_unitario', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([10, 19, 2, 4]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'costo_unitario', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([4, 2, 19, 10]);
+
+        // Estado asc: bajo (4) -> ok (19) -> sin_minimo (10) -> inactivo (2)
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'estado', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([4, 19, 10, 2]);
+        expect(
+            ordenarInsumosInventario(muestraInsumos, { columna: 'estado', direccion: 'desc' }).map((i) => i.id)
+        ).toEqual([2, 10, 19, 4]);
+
+        // Desempate estable por nombre e id
+        const empatados = [
+            { id: 9, nombre: 'Café', stock_actual: '10', stock_minimo: '5', costo_unitario: '2' },
+            { id: 3, nombre: 'Café', stock_actual: '10', stock_minimo: '5', costo_unitario: '2' },
+            { id: 1, nombre: 'Agua', stock_actual: '10', stock_minimo: '5', costo_unitario: '2' },
+        ];
+        expect(
+            ordenarInsumosInventario(empatados, { columna: 'stock_actual', direccion: 'asc' }).map((i) => i.id)
+        ).toEqual([1, 3, 9]);
+
+        expect(muestraInsumos.map((i) => i.id)).toEqual(copiaIdsOriginal);
+    });
+
+    test('filtrarInsumosInventario filtra por nombre/ID sin acentos y por chip Solo stock bajo', () => {
+        const extra = [
+            ...muestraInsumos,
+            {
+                id: 21,
+                nombre: 'Café Descafeinado',
+                stock_actual: '50.00',
+                stock_minimo: '200.00',
+                costo_unitario: '12.00',
+                estado_activo: true,
+            },
+        ];
+
+        expect(filtrarInsumosInventario(extra, { texto: 'azucar' }).map((i) => i.id)).toEqual([
+            19, 10,
+        ]);
+        expect(filtrarInsumosInventario(extra, { texto: '21' }).map((i) => i.id)).toEqual([21]);
+        expect(
+            filtrarInsumosInventario(extra, { soloStockBajo: true }).map((i) => i.id)
+        ).toEqual([4, 21]);
+        expect(
+            filtrarInsumosInventario(extra, { texto: 'queso', soloStockBajo: true }).map((i) => i.id)
+        ).toEqual([4]);
+    });
+});
+
+describe('Calculadora de vuelto en efectivo (POS 1.1)', () => {
+    test('maneja vacío, monto insuficiente, exacto, con vuelto, sin total e inválido en centavos', () => {
+        expect(calcularVueltoEfectivo(540000, '')).toMatchObject({
+            estado: 'vacio',
+            vueltoDecimal: '0.00',
+            faltanteDecimal: '0.00',
+        });
+
+        expect(calcularVueltoEfectivo(540000, '5000')).toMatchObject({
+            estado: 'insuficiente',
+            recibidoCentavos: 500000,
+            faltanteDecimal: '400.00',
+            vueltoDecimal: '0.00',
+        });
+
+        expect(calcularVueltoEfectivo(540000, '5400')).toMatchObject({
+            estado: 'ok',
+            recibidoCentavos: 540000,
+            vueltoDecimal: '0.00',
+            faltanteDecimal: '0.00',
+        });
+
+        expect(calcularVueltoEfectivo(540050, '10000')).toMatchObject({
+            estado: 'ok',
+            recibidoCentavos: 1000000,
+            vueltoDecimal: '4599.50',
+            faltanteDecimal: '0.00',
+        });
+
+        expect(calcularVueltoEfectivo(0, '5000')).toMatchObject({
+            estado: 'sin_total',
+            recibidoCentavos: 500000,
+            vueltoDecimal: '5000.00',
+        });
+
+        expect(calcularVueltoEfectivo(540000, '-100')).toMatchObject({
+            estado: 'invalido',
+        });
+    });
+});
+
+describe('Filtrado y ordenamiento en Recetas y Trazabilidad (1.3)', () => {
+    const productos = [
+        {
+            id: 1,
+            nombre: 'Café Espresso',
+            codigo_barras: '7790001',
+            precio_venta: '2200.00',
+            precio_sugerido: '2100.00',
+            costo_total_calculado: '600.00',
+            ganancia_bruta: '1600.00',
+            margen_bruto: '0.7273',
+        },
+        {
+            id: 2,
+            nombre: 'Brownie Intenso',
+            codigo_barras: '7790009',
+            precio_venta: '2800.00',
+            precio_sugerido: '3200.00',
+            costo_total_calculado: '1500.00',
+            ganancia_bruta: '1300.00',
+            margen_bruto: '0.4643',
+        },
+        {
+            id: 3,
+            nombre: 'Agua Mineral',
+            codigo_barras: null,
+            precio_venta: '1500.00',
+            precio_sugerido: null,
+            costo_total_calculado: '400.00',
+            ganancia_bruta: '1100.00',
+            margen_bruto: '0.7333',
+        },
+    ];
+
+    test('filtrarYOrdenarRecetas filtra por texto/código, ordena y bloquea columnas confidenciales para cajero', () => {
+        expect(
+            filtrarYOrdenarRecetas(productos, { texto: '7790009' }).map((p) => p.id)
+        ).toEqual([2]);
+
+        expect(
+            filtrarYOrdenarRecetas(productos, {
+                orden: { columna: 'precio_venta', direccion: 'desc' },
+            }).map((p) => p.id)
+        ).toEqual([2, 1, 3]);
+
+        expect(
+            filtrarYOrdenarRecetas(productos, {
+                orden: { columna: 'margen_bruto', direccion: 'asc' },
+                puedeVerCostos: true,
+            }).map((p) => p.id)
+        ).toEqual([2, 1, 3]);
+
+        // Sin permiso de costos: cae a orden por nombre ascendente aunque pida margen_bruto
+        expect(
+            filtrarYOrdenarRecetas(productos, {
+                orden: { columna: 'margen_bruto', direccion: 'asc' },
+                puedeVerCostos: false,
+            }).map((p) => p.id)
+        ).toEqual([3, 2, 1]);
+
+        expect(
+            siguienteOrdenTabla({ columna: 'nombre', direccion: 'asc' }, 'precio_venta', COLUMNAS_ORDEN_RECETAS, 'nombre')
+        ).toEqual({ columna: 'precio_venta', direccion: 'asc' });
+    });
+
+    test('ordenarRegistrosTrazabilidad ordena por fecha, tipo, detalle, monto numérico y responsable', () => {
+        const registros = [
+            {
+                fechaIso: '2026-12-01T10:00:00Z',
+                tipoEtiqueta: 'Venta',
+                detalle: 'Ticket #10',
+                montoCantidad: '$ 5.400,00',
+                responsable: 'cajero_demo',
+            },
+            {
+                fechaIso: '2026-12-03T12:00:00Z',
+                tipoEtiqueta: 'Consumo',
+                detalle: 'Leche Entera',
+                montoCantidad: '-250 ml',
+                responsable: 'duenio_demo',
+            },
+            {
+                fechaIso: '2026-12-02T09:00:00Z',
+                tipoEtiqueta: 'Cierre de Caja',
+                detalle: 'Turno #2',
+                montoCantidad: 'Confidencial',
+                responsable: 'encargado_demo',
+            },
+        ];
+
+        expect(
+            ordenarRegistrosTrazabilidad(registros, { columna: 'fechaIso', direccion: 'asc' }).map(
+                (r) => r.detalle
+            )
+        ).toEqual(['Ticket #10', 'Turno #2', 'Leche Entera']);
+
+        expect(
+            ordenarRegistrosTrazabilidad(registros, { columna: 'monto', direccion: 'desc' }).map(
+                (r) => r.detalle
+            )
+        ).toEqual(['Ticket #10', 'Leche Entera', 'Turno #2']);
+
+        expect(
+            siguienteOrdenTabla(
+                { columna: 'fechaIso', direccion: 'desc' },
+                'fechaIso',
+                COLUMNAS_ORDEN_TRAZABILIDAD,
+                'fechaIso'
+            )
+        ).toEqual({ columna: 'fechaIso', direccion: 'asc' });
+    });
+});
+
+describe('Sugerencia de reposición, Carta enriquecida y Gráficos SVG (3.1, 4.1, 5.2, 5.3)', () => {
+    test('formatearPedidoReposicionWhatsapp genera mensaje limpio con cobertura y proveedores', () => {
+        expect(formatearPedidoReposicionWhatsapp({ items: [] })).toContain('por encima del stock mínimo');
+
+        const texto = formatearPedidoReposicionWhatsapp({
+            dias_analisis: 14,
+            dias_cobertura: 7,
+            costo_total_estimado: '15400.50',
+            items: [
+                {
+                    nombre: 'Leche Barista',
+                    cantidad_sugerida: '6000.0000',
+                    unidad_base: 'ml',
+                    stock_actual: '1000.0000',
+                    stock_minimo: '3000.0000',
+                    ultimo_proveedor: 'Tambo Sur',
+                    costo_estimado: '9000.00',
+                },
+                {
+                    nombre: 'Café Brasil',
+                    cantidad_sugerida: '500.0000',
+                    unidad_base: 'g',
+                    stock_actual: '0.0000',
+                    stock_minimo: '500.0000',
+                    ultimo_proveedor: '',
+                    costo_estimado: '6400.50',
+                },
+            ],
+        });
+
+        expect(texto).toContain('*Pedido de reposición — Sapori Stock*');
+        expect(texto).toContain('Leche Barista');
+        expect(texto).toContain('Tambo Sur');
+        expect(texto).toContain('6.000 ml');
+        expect(texto).toContain('2 insumos');
+    });
+
+    test('esUrlImagenCartaSegura valida CSP local y data URL sin permitir orígenes externos', () => {
+        expect(esUrlImagenCartaSegura('/img/productos/flat-white.webp')).toBe(true);
+        expect(esUrlImagenCartaSegura('data:image/webp;base64,UklGRh4AAABXRUJQ')).toBe(true);
+        expect(esUrlImagenCartaSegura('https://externo.com/foto.jpg')).toBe(false);
+        expect(esUrlImagenCartaSegura('//evil.com/foto.jpg')).toBe(false);
+        expect(esUrlImagenCartaSegura('data:text/html;base64,PHNjcmlwdD4=')).toBe(false);
+        expect(esUrlImagenCartaSegura('')).toBe(false);
+    });
+
+    test('agruparProductosCartaPublica agrupa por categoría, filtra por texto/etiquetas y respeta orden', () => {
+        const catalogo = [
+            {
+                id: 1,
+                nombre: 'Flat White',
+                categoria: 'Café de Especialidad',
+                descripcion_corta: 'Doble espresso con leche texturizada',
+                etiquetas: ['nuevo'],
+                agotado_hoy: false,
+            },
+            {
+                id: 2,
+                nombre: 'Cookie Vegana',
+                categoria: 'Panadería',
+                descripcion_corta: 'Chips de chocolate amargo',
+                etiquetas: ['vegano', 'sin_tacc'],
+                agotado_hoy: true,
+            },
+            {
+                id: 3,
+                nombre: 'Agua con Gas',
+                categoria: '',
+                descripcion_corta: '',
+                etiquetas: [],
+                agotado_hoy: false,
+            },
+        ];
+
+        const completo = agruparProductosCartaPublica(catalogo);
+        expect(completo.categoriasDisponibles).toEqual([
+            'Café de Especialidad',
+            'Panadería',
+            'Clásicos de la casa',
+        ]);
+        expect(completo.totalFiltrados).toBe(3);
+
+        const porTag = agruparProductosCartaPublica(catalogo, { consulta: 'sin_tacc' });
+        expect(porTag.totalFiltrados).toBe(1);
+        expect(porTag.grupos[0].productos[0].id).toBe(2);
+
+        const porCat = agruparProductosCartaPublica(catalogo, { categoria: 'Café de Especialidad' });
+        expect(porCat.grupos).toHaveLength(1);
+        expect(porCat.grupos[0].categoria).toBe('Café de Especialidad');
+    });
+
+    test('construirDatosGraficosReportes excluye anuladas, calcula centavos exactos y genera SVG válidos', () => {
+        const ventas = [
+            {
+                estado: 'CONFIRMADA',
+                fecha: '2026-12-06T09:15:00-03:00',
+                total: '4000.00',
+                costo_total_snapshot: '1500.00',
+                medio_pago: 'EFECTIVO',
+            },
+            {
+                estado: 'CONFIRMADA',
+                fecha: '2026-12-06T17:30:00-03:00',
+                total: '6000.00',
+                costo_total_snapshot: '2000.00',
+                medio_pago: 'QR',
+            },
+            {
+                estado: 'ANULADA',
+                fecha: '2026-12-06T18:00:00-03:00',
+                total: '99000.00',
+                costo_total_snapshot: '1000.00',
+                medio_pago: 'EFECTIVO',
+            },
+        ];
+
+        const datos = construirDatosGraficosReportes(ventas);
+        expect(datos.evolucionDiaria).toHaveLength(1);
+        expect(datos.evolucionDiaria[0]).toMatchObject({
+            fechaIso: '2026-12-06',
+            ingresosCentavos: 1000000,
+            gananciaCentavos: 650000,
+            cantidad: 2,
+        });
+        expect(datos.mediosPago.find((m) => m.medio === 'QR')?.porcentaje).toBe(60);
+        expect(datos.mediosPago.find((m) => m.medio === 'EFECTIVO')?.porcentaje).toBe(40);
+
+        expect(generarSvgBarrasDiarias(datos.evolucionDiaria)).toContain('<svg');
+        expect(generarSvgMediosPago(datos.mediosPago)).toContain('QR / Billetera');
+        expect(generarSvgFranjasHorarias(datos.franjasHorarias)).toContain('<svg');
+    });
+
+    test('formatearVariacionCostoPct y generarSvgEvolucionCostos generan timeline cronológico', () => {
+        expect(formatearVariacionCostoPct('1000.00', '1250.00')).toBe('+25.0%');
+        expect(formatearVariacionCostoPct('1000.00', '800.00')).toBe('-20.0%');
+        expect(formatearVariacionCostoPct('0.00', '500.00')).toBe('+100.0%');
+
+        const svg = generarSvgEvolucionCostos([
+            {
+                costoAnterior: '1100.00',
+                costoNuevo: '1250.00',
+                motivo: 'Compra azúcar',
+                createdAt: '2026-12-06T15:00:00Z',
+            },
+            {
+                costoAnterior: '1000.00',
+                costoNuevo: '1100.00',
+                motivo: 'Compra café',
+                createdAt: '2026-12-01T10:00:00Z',
+            },
+        ]);
+        expect(svg).toContain('<svg');
+        expect(svg).toContain('<polyline');
+        expect(svg).toContain('01/12');
+    });
+});
+
+describe('Contacto local y Carrito transcripto a WhatsApp en Carta Digital (4.3)', () => {
+    test('normalizarNumeroWhatsappCarta, normalizarUrlInstagramCarta y resolverContactoCartaPublica validan y combinan origen', () => {
+        expect(normalizarNumeroWhatsappCarta('+54 9 3777 55-1234')).toBe('5493777551234');
+        expect(normalizarNumeroWhatsappCarta('123')).toBe('');
+
+        expect(normalizarUrlInstagramCarta('@sapori_cafe')).toBe('https://www.instagram.com/sapori_cafe/');
+        expect(normalizarUrlInstagramCarta('https://instagram.com/sapori.cafe/')).toBe(
+            'https://www.instagram.com/sapori.cafe/'
+        );
+        expect(normalizarUrlInstagramCarta('https://externo.com/otro')).toBe('');
+
+        const resuelto = resolverContactoCartaPublica(
+            {
+                horarios_atencion: 'Lun a Sab 08:00 a 21:00',
+                whatsapp_numero: '+54 9 3777 55-1234',
+                instagram_url: '@sapori_cafe',
+            },
+            null
+        );
+        expect(resuelto).toEqual({
+            horariosAtencion: 'Lun a Sab 08:00 a 21:00',
+            whatsappNumero: '5493777551234',
+            whatsappChatUrl: 'https://wa.me/5493777551234',
+            instagramUrl: 'https://www.instagram.com/sapori_cafe/',
+            tieneContacto: true,
+        });
+        expect(resolverContactoCartaPublica({}, {}).tieneContacto).toBe(false);
+    });
+
+    test('carrito de carta bloquea agotados, sincroniza precios y calcula total exacto en centavos', () => {
+        const flatWhite = { id: 1, nombre: 'Flat White', precio_venta: '3800.00', agotado_hoy: false };
+        const cookieAgotada = { id: 2, nombre: 'Cookie', precio_venta: '1500.00', agotado_hoy: true };
+
+        let carrito = agregarAlCarritoCarta([], cookieAgotada, 1);
+        expect(carrito).toEqual([]);
+
+        carrito = agregarAlCarritoCarta(carrito, flatWhite, 2);
+        expect(calcularResumenCarritoCarta(carrito)).toEqual({
+            cantidadTotal: 2,
+            totalCentavos: 760000,
+            totalDecimal: '7600.00',
+        });
+
+        // Sincroniza ante cambio de precio o marcado como agotado
+        const sync = sincronizarCarritoCartaConCatalogo(carrito, [
+            { id: 1, nombre: 'Flat White', precio_venta: '4000.00', agotado_hoy: false },
+        ]);
+        expect(sync.quitados).toEqual([]);
+        expect(calcularResumenCarritoCarta(sync.carrito).totalDecimal).toBe('8000.00');
+
+        const syncAgotado = sincronizarCarritoCartaConCatalogo(sync.carrito, [
+            { id: 1, nombre: 'Flat White', precio_venta: '4000.00', agotado_hoy: true },
+        ]);
+        expect(syncAgotado.carrito).toEqual([]);
+        expect(syncAgotado.quitados).toEqual(['Flat White']);
+    });
+
+    test('validarFormularioPedidoCarta exige Nombre y Dirección, y construye texto/URL wa.me separando aclaración e indicaciones', () => {
+        const invalido = validarFormularioPedidoCarta({ nombre: '  ', direccion: '' });
+        expect(invalido.valido).toBe(false);
+        expect(invalido.errores.nombre).toBeTruthy();
+        expect(invalido.errores.direccion).toBeTruthy();
+
+        const valido = validarFormularioPedidoCarta({
+            nombre: 'Lucas',
+            direccion: 'San Martín 1234',
+            aclaracionPedido: 'Sin azúcar',
+            indicacionesEntrega: 'Portón negro, tocar timbre 2B',
+        });
+        expect(valido.valido).toBe(true);
+
+        const texto = construirTextoPedidoWhatsappCarta({
+            carrito: [{ id: 1, nombre: 'Flat White', precioCentavos: 380000, cantidad: 2 }],
+            ...valido.datos,
+        });
+        expect(texto).toContain('• 2x Flat White');
+        expect(texto).toContain('Total estimado: $ 7.600,00');
+        expect(texto).toContain('Nombre: Lucas');
+        expect(texto).toContain('Dirección: San Martín 1234');
+        expect(texto).toContain('Aclaración del pedido (local): Sin azúcar');
+        expect(texto).toContain('Indicaciones para la entrega (delivery): Portón negro, tocar timbre 2B');
+
+        // Sin aclaración ni indicaciones opcionales omite sus líneas
+        const textoMinimo = construirTextoPedidoWhatsappCarta({
+            carrito: [{ id: 1, nombre: 'Flat White', precioCentavos: 380000, cantidad: 1 }],
+            nombre: 'Lucas',
+            direccion: 'San Martín 1234',
+        });
+        expect(textoMinimo).not.toContain('Aclaración del pedido');
+        expect(textoMinimo).not.toContain('Indicaciones para la entrega');
+
+        const urlWa = construirUrlPedidoWhatsappCarta('+54 9 3777 55-1234', texto);
+        expect(urlWa.startsWith('https://wa.me/5493777551234?text=')).toBe(true);
+        expect(construirUrlPedidoWhatsappCarta('', texto)).toBe('');
     });
 });

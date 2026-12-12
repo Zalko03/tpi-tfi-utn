@@ -11,11 +11,11 @@ Servicio principal del sistema **Sapori Stock** (`cafe-gestion`), construido con
    - Conversión a unidades base (`g`, `ml`, `un`), prorrateo proporcional de envío en compras e inclusión/exclusión de IVA según la condición fiscal declarada (`ConfiguracionLocal`: `NO_DECLARADA`, `RESPONSABLE_INSCRIPTO`, `MONOTRIBUTISTA`, `EXENTO`).
    - Cálculo y recálculo automático de recetas (`costo_total_calculado`, `ganancia_bruta`, `margen_bruto`) usando `Decimal` (nunca `float`).
    - Cálculo de precio sugerido (`costo ÷ (1 − margen_objetivo)`) redondeado a `$50` o `$100` y acotado por referencias manuales de competencia (`PrecioCompetencia`), sin modificar `precio_venta` automáticamente.
-3. **Stock real y trazabilidad:** control de `stock_actual` y `stock_minimo` en unidad base con `MovimientoStock` (`COMPRA`, `VENTA_RECETA`, `ANULACION_VENTA`, `AJUSTE_MANUAL`) mediante `select_for_update()` atómico.
+3. **Stock real, reposición y trazabilidad:** control de `stock_actual` y `stock_minimo` en unidad base con `MovimientoStock` (`COMPRA`, `VENTA_RECETA`, `ANULACION_VENTA`, `AJUSTE_MANUAL`) mediante `select_for_update()` atómico, y sugerencia automática de compras de reposición (`GET /api/insumos/sugerencia-reposicion/`) según mínimos y consumo reciente.
 4. **POS, ventas y arqueo ciego de caja:** registro idempotente de ventas (`id_operacion`), precio calculado en servidor, congelamiento de costo (`costo_unitario_snapshot`), anulación lógica (`EMITIDA` / `ANULADA`), turnos con arqueo ciego para cajeros (`caja.ver_efectivo_esperado`), reportes de ganancia diaria, ranking y punto de equilibrio.
-5. **Seguridad y emisión única de JWT RS256:** emisión, refresco con rotación y blacklist de tokens RS256 (`SimpleJWT`), 3 roles plantilla (`DUENIO`, `ENCARGADO`, `CAJERO`) con **30 permisos granulares booleanos** y protección del último Dueño activo.
-6. **Carta Digital Pública (HU15):** endpoint anónimo `GET /api/carta-publica/` con throttle dedicado (`60/minute`) y serializador estricto (`id`, `nombre`, `precio_venta`).
-7. **Notificaciones internas hacia `backend-node`:** envío no bloqueante (`POST /api/internos/eventos` con `X-Clave-Interna` y `X-Request-ID`) al registrar/anular ventas, detectar `stock.bajo` o recalcular costos por cambio de condición fiscal.
+5. **Seguridad, alertas persistentes y emisión única de JWT RS256:** emisión, refresco con rotación y blacklist de tokens RS256 (`SimpleJWT`), 3 roles plantilla (`DUENIO`, `ENCARGADO`, `CAJERO`) con **30 permisos granulares booleanos**, protección del último Dueño activo y bandeja persistente de alertas (`AlertaSistema` / `AlertaLeida` en `GET /api/alertas/` y `POST /api/alertas/marcar-leidas/`).
+6. **Carta Digital Pública (HU15) y disponibilidad diaria:** endpoint anónimo `GET /api/carta-publica/` con throttle dedicado (`60/minute`) y serializador estricto (`id`, `nombre`, `precio_venta`, `categoria`, `descripcion_corta`, `etiquetas`, `imagen_url` validada para CSP y `agotado_hoy`), además de toggle rápido `POST /api/productos/:id/toggle-agotado/`.
+7. **Notificaciones internas hacia `backend-node`:** envío no bloqueante (`POST /api/internos/eventos` con `X-Clave-Interna` y `X-Request-ID`) al registrar/anular ventas, detectar `stock.bajo` o recalcular costos (por cambio de condición fiscal, compra manual o edición de recetas/productos).
 
 ---
 
@@ -46,38 +46,38 @@ backend-django/
     │   ├── paginacion.py             # PaginacionEstandar -> { datos, pagina, limite, total }
     │   ├── throttling.py             # LoginRateThrottle, RecalculoRateThrottle, CartaPublicaRateThrottle
     │   └── tests/                    # Tests de endpoints transversales, hardening, permisos negativos y T3.4
-    ├── usuarios/                     # Auth RS256, roles plantilla, 30 permisos, auditoría y acceso demo
+    ├── usuarios/                     # Auth RS256, roles plantilla, 30 permisos, auditoría, alertas y acceso demo
     │   ├── checks.py                 # System check usuarios.E001 (bloquea demo rápido con DEBUG=False)
     │   ├── claves.py                 # Carga/resolución de claves RSA
     │   ├── constantes.py             # PERMISOS_CATALOGO (30) y ROLES_PLANTILLAS
-    │   ├── models.py                 # PerfilUsuario y RegistroAuditoria
+    │   ├── models.py                 # PerfilUsuario, RegistroAuditoria, PedidoRestablecimientoClave, AlertaSistema, AlertaLeida
     │   ├── permissions.py            # Permisos DRF granulares y de objeto
     │   ├── serializers.py
-    │   ├── services.py               # crear/actualizar/desactivar/activar personal, supervivencia último Dueño
+    │   ├── services.py               # crear/actualizar/desactivar/activar personal, claves, bandeja de alertas, supervivencia último Dueño
     │   ├── tokens.py                 # CustomTokenObtainPairSerializer / CustomTokenRefreshSerializer
-    │   ├── urls.py                   # /api/auth/*, /api/usuarios/*, /api/usuarios/auditoria/*
+    │   ├── urls.py                   # /api/auth/*, /api/usuarios/*, /api/alertas/*
     │   ├── views.py
-    │   ├── migrations/
-    │   └── tests/                    # Unitarios (RS256, permisos, supervivencia) y API (auth, personal, demo)
-    ├── insumos/                      # Proveedores, insumos, compras, condición fiscal y stock real
+    │   ├── migrations/               # 0001_initial .. 0004_alertasistema_alertaleida
+    │   └── tests/                    # Unitarios (RS256, permisos, supervivencia, alertas) y API (auth, personal, claves, alertas, demo)
+    ├── insumos/                      # Proveedores, insumos, compras, condición fiscal, stock real y reposición
     │   ├── management/commands/
     │   │   ├── seed_demo.py          # Datos demo anonimizados e idempotentes (--video)
     │   │   └── seed_rendimiento.py   # Generador volumétrico (50.000 ventas para T3.4)
-    │   ├── migrations/               # 0001_initial .. 0003_movimientostock_insumo_stock_actual_and_more
-    │   ├── models.py                 # Proveedor, Insumo, Compra, ConfiguracionLocal, HistorialCondicionFiscal, MovimientoStock
+    │   ├── migrations/               # 0001_initial .. 0004_configuracionlocal_horarios_atencion_and_more
+    │   ├── models.py                 # Proveedor, Insumo, Compra, ConfiguracionLocal (+ contacto público), HistorialCondicionFiscal, MovimientoStock
     │   ├── serializers.py
-    │   ├── services.py               # Conversión de unidades, prorrateo, IVA fiscal, stock y trazabilidad
-    │   ├── urls.py                   # /api/proveedores/, /api/insumos/, /api/compras/, /api/configuracion-fiscal/*
-    │   ├── views.py
-    │   └── tests/
-    ├── recetas/                      # Productos, recetas, costeo, precio sugerido y carta pública
-    │   ├── migrations/               # 0001_initial .. 0003_producto_margen_objetivo_...
-    │   ├── models.py                 # Producto, RecetaItem, PrecioCompetencia
-    │   ├── serializers.py
-    │   ├── services.py               # Prefetch optimizado, costeo, recálculo en lote, precio sugerido
+    │   ├── services.py               # Conversión de unidades, prorrateo, IVA fiscal, stock, reposición, contacto público y notificaciones a Node
+    │   ├── urls.py                   # /api/proveedores/, /api/insumos/, /api/compras/, /api/configuracion-fiscal/*, /api/configuracion-local/contacto/
+    │   ├── views.py                  # Incluye /sugerencia-reposicion/, /stock-bajo/, /movimientos-stock/, ConfiguracionContactoLocalView
+    │   └── tests/                    # Incluye test_unit_sugerencia_reposicion.py, test_api_sugerencia_reposicion.py y test_api_contacto_local.py
+    ├── recetas/                      # Productos, recetas, costeo, precio sugerido, toggle agotado y carta pública
+    │   ├── migrations/               # 0001_initial .. 0004_producto_agotado_hoy_producto_categoria_and_more
+    │   ├── models.py                 # Producto (+ campos carta pública y agotado_hoy), RecetaItem, PrecioCompetencia
+    │   ├── serializers.py            # CartaPublicaProductoSerializer enriquecido y validación CSP de imagen_url
+    │   ├── services.py               # Prefetch optimizado, costeo, recálculo en lote y notificación, precio sugerido
     │   ├── urls.py                   # /api/productos/, /api/recetas-items/, /api/precios-competencia/, /api/carta-publica/
-    │   ├── views.py
-    │   └── tests/
+    │   ├── views.py                  # Incluye POST /api/productos/:id/toggle-agotado/
+    │   └── tests/                    # Incluye test_unit_carta_y_notificacion_receta.py, test_api_carta_enriquecida_y_notificaciones.py y test_api_carta_publica.py
     ├── caja/                         # Turnos de caja y movimientos de efectivo
     │   ├── migrations/
     │   ├── models.py                 # TurnoCaja (calcular_efectivo_esperado), MovimientoCaja
@@ -108,9 +108,9 @@ backend-django/
 | Grupo | Rutas principales |
 |---|---|
 | **Salud** | `GET /health/`, `GET /api/health/`, `GET /api/health/profundo/` |
-| **Autenticación y Personal** | `POST /api/auth/token/`, `POST /api/auth/token/refresh/`, `POST /api/auth/logout/`, `GET/POST /api/auth/demo/`, `CRUD /api/usuarios/`, `POST /api/usuarios/:id/ajustar-permisos/`, `GET /api/usuarios/auditoria/` |
-| **Insumos, Compras, Stock y Fiscal** | `CRUD /api/proveedores/`, `CRUD /api/insumos/`, `POST /api/insumos/:id/ajustar-stock/`, `GET /api/insumos/stock-bajo/`, `GET /api/insumos/movimientos-stock/`, `GET /api/insumos/movimientos/`, `CRUD /api/compras/`, `POST /api/compras/confirmar-importacion/`, `GET/PUT/PATCH /api/configuracion-fiscal/`, `GET /api/configuracion-fiscal/estado/`, `GET /api/configuracion-fiscal/historial/` |
-| **Recetas, Sugerido y Carta** | `CRUD /api/productos/`, `GET /api/productos/:id/precio-sugerido/`, `POST /api/productos/recalcular/`, `CRUD /api/recetas-items/`, `CRUD /api/precios-competencia/`, `GET /api/carta-publica/` |
+| **Autenticación, Alertas y Personal** | `POST /api/auth/token/`, `POST /api/auth/token/refresh/`, `POST /api/auth/logout/`, `POST /api/auth/cambiar-clave/`, `POST /api/auth/olvide-clave/`, `GET/POST /api/auth/demo/`, `GET /api/alertas/`, `POST /api/alertas/marcar-leidas/`, `CRUD /api/usuarios/`, `POST /api/usuarios/:id/ajustar-permisos/`, `GET /api/usuarios/auditoria/` |
+| **Insumos, Compras, Stock y Fiscal** | `CRUD /api/proveedores/`, `CRUD /api/insumos/`, `POST /api/insumos/:id/ajustar-stock/`, `GET /api/insumos/stock-bajo/`, `GET /api/insumos/sugerencia-reposicion/`, `GET /api/insumos/movimientos-stock/`, `GET /api/insumos/movimientos/`, `CRUD /api/compras/`, `POST /api/compras/confirmar-importacion/`, `GET/PUT/PATCH /api/configuracion-fiscal/`, `GET /api/configuracion-fiscal/estado/`, `GET /api/configuracion-fiscal/historial/`, `GET/PUT/PATCH /api/configuracion-local/contacto/` |
+| **Recetas, Sugerido y Carta** | `CRUD /api/productos/`, `GET /api/productos/:id/precio-sugerido/`, `POST /api/productos/:id/toggle-agotado/`, `POST /api/productos/recalcular/`, `CRUD /api/recetas-items/`, `CRUD /api/precios-competencia/`, `GET /api/carta-publica/` |
 | **Caja y Ventas** | `CRUD /api/caja/turnos/`, `POST /api/caja/turnos/:id/cerrar/`, `CRUD /api/caja/movimientos/`, `CRUD /api/ventas/`, `POST /api/ventas/:id/anular/`, `GET /api/ventas/ganancia-diaria/`, `GET /api/ventas/ranking-productos/`, `GET/POST /api/ventas/punto-equilibrio/`, `GET /api/ventas/reporte-por-producto/` |
 
 Todos los errores responden con el contrato único `{ "mensaje": "...", "detalles": ... }` definido en [`docs/api-errores.md`](../docs/api-errores.md).
@@ -152,7 +152,7 @@ DJANGO_DEBUG=True SEED_DEMO_PASSWORD="<clave-demo>" .venv/bin/python manage.py s
 ### Pruebas y linter
 
 ```bash
-# Suite completa (570 tests: 348 unit + 216 api + 6 optimización)
+# Suite completa (unit + api + optimización)
 # Nota: si tu .env local tiene DEMO_ACCESO_RAPIDO=true, pasá DEMO_ACCESO_RAPIDO=false
 cd backend-django
 DEMO_ACCESO_RAPIDO=false .venv/bin/python -m pytest -q

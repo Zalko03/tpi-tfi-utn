@@ -433,6 +433,48 @@ describe('Integración: POST /api/internos/eventos y emisión filtrada en vivo (
         expect(cajeroRecibio).toBe(false);
     });
 
+    it('propaga margenObjetivo desde costos.recalculados y marca alertaMargenBajo cuando cae debajo del objetivo (2.5)', async () => {
+        const clienteDuenio = conectarCliente(
+            generarTokenTest({
+                user_id: 22,
+                username: 'duenio_margen_obj_sock',
+                rol: 'DUENIO',
+                permisos: ['recetas.ver_costos'],
+            })
+        );
+        await esperarConexion(clienteDuenio);
+
+        const pEvento = esperarEvento(clienteDuenio, 'costo.actualizado');
+        const res = await request(app)
+            .post('/api/internos/eventos')
+            .set('X-Clave-Interna', 'clave-interna-test-hu8-segura')
+            .send({
+                evento: 'costos.recalculados',
+                datos: {
+                    motivo: 'Compra manual Leche',
+                    productosRecalculados: [
+                        {
+                            productoId: 45,
+                            nombre: 'Submarino Especial',
+                            costoAnterior: '900.0000',
+                            costoNuevo: '1800.0000',
+                            margenNuevo: '0.4000',
+                            margenObjetivo: '0.5000',
+                        },
+                    ],
+                },
+            });
+
+        expect(res.status).toBe(202);
+        const ev = await pEvento;
+        expect(ev).toMatchObject({
+            productoId: 45,
+            margenNuevo: '0.4000',
+            margenObjetivo: '0.5000',
+            alertaMargenBajo: true,
+        });
+    });
+
     it('valida datos y emite stock.bajo solo a DUENIO y ENCARGADO (HU12 / CA12.2)', async () => {
         const resInvalido = await request(app)
             .post('/api/internos/eventos')

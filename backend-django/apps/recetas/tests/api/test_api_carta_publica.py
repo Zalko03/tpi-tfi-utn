@@ -116,7 +116,16 @@ class TestApiCartaPublica:
             "estado_activo",
         }
         for item in res.json()["datos"]:
-            assert set(item.keys()) == {"id", "nombre", "precio_venta"}
+            assert set(item.keys()) == {
+                "id",
+                "nombre",
+                "precio_venta",
+                "categoria",
+                "descripcion_corta",
+                "etiquetas",
+                "imagen_url",
+                "agotado_hoy",
+            }
             assert campos_prohibidos.isdisjoint(item.keys())
 
         texto_crudo = res.content.decode("utf-8")

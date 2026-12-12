@@ -21,6 +21,28 @@ Cómo probarlo:
 (Las entradas nuevas se agregan arriba)
 
 ---
+Fecha: 2026-12-11
+Tarea: Corrección de pipeline CI (Ruff format y ensayo_demo con carta pública enriquecida)
+Rama: feature/mejoras-operativas-carta-reportes
+Cambios realizados:
+- **Script de ensayo demo (`scripts/ensayo_demo.py`):** en `_paso_carta_publica`, se amplió `claves_permitidas` a `{"id", "nombre", "precio_venta", "categoria", "descripcion_corta", "etiquetas", "imagen_url", "agotado_hoy"}` para acompañar el contrato enriquecido de `GET /api/carta-publica/`, manteniendo estrictamente bloqueada la exposición de costos, márgenes, mano de obra o recetas.
+- **Formato Python (`ruff==0.6.9`):** se aplicó `ruff format` sobre los 10 archivos Python modificados/creados en `backend-django/` (migraciones, servicios, vistas, serializadores y tests) y sobre `scripts/ensayo_demo.py`.
+Conexiones nuevas o modificadas (reflejadas en docs/CONNECTIONS.md):
+- Ninguna (solo alineación de validación en `ensayo_demo.py` y formato).
+Problemas y decisiones técnicas:
+- En CI fallaba `Linter Python (Ruff)` en `ruff format --check` por 10 archivos sin formatear (con `ruff check` ya en verde) y `Tests Django` porque `test_api_ensayo_demo.py` ejecutaba `_paso_carta_publica` contra la lista anterior de 3 claves permitidas. El check de Docker Compose quedaba en `Skipped` al depender de `test-django`.
+Archivos tocados:
+- `scripts/ensayo_demo.py`
+- `backend-django/apps/insumos/{migrations/0004_configuracionlocal_horarios_atencion_and_more.py,services.py,views.py,tests/api/test_api_contacto_local.py}`
+- `backend-django/apps/recetas/{migrations/0004_producto_agotado_hoy_producto_categoria_and_more.py,serializers.py,tests/api/test_api_carta_enriquecida_y_notificaciones.py,tests/unit/test_unit_carta_y_notificacion_receta.py}`
+- `backend-django/apps/usuarios/{migrations/0004_alertasistema_alertaleida.py,services.py}`
+- `docs/bitacora.md`
+Cómo probarlo:
+- `ruff check backend-django/ ai-service/ && ruff format --check backend-django/ ai-service/`
+- `cd backend-django && USE_SQLITE=True DJANGO_DEBUG=True DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1 DJANGO_LOG_LEVEL=WARNING DEMO_ACCESO_RAPIDO=false .venv/Scripts/python.exe -m pytest -q` (en Windows sin `bash` nativo, excluir `-k "not test_wrapper_sh_falla_sin_urls_explicitas"`)
+---
+
+---
 Fecha: 2026-11-21
 Tarea: F6 — Documentación para la cátedra y actualización de matriz HU
 Rama: docs/entrega-final
@@ -2532,3 +2554,69 @@ Decisión (aprobada por el usuario): no hay servidor de correo configurado, así
 Tests: `test_api_claves.py` suma `TestOlvideMiClave` (misma respuesta exista o no, un solo pedido, inactivo sin pedido, 400 sin usuario, el dueño lo ve y queda atendido al restablecer, límite 429). Jest: `pedidosClaveParaAtender`. Django: 621 pasan. Node: 305 de 306 (la conocida de `/carta.html`).
 Prueba en navegador: Django de la rama en :8010 sobre una copia de `db.sqlite3` (borrada al terminar). Pedido de `cajero_demo` desde el login → mensaje; el dueño entra → aviso y marca en la tarjeta; restablece → la marca desaparece.
 Al desplegar: correr `migrate` en Aiven (crea la tabla del pedido).
+
+---
+
+## 04/12 — Mejoras de UI en Recetas, Monitor en Vivo e Inventario Base de Insumos
+Rama: `feature/mejoras-ui-inventario`.
+Qué se hizo y por qué:
+- **Scroll suave al abrir "Desglose de Receta" (`web/js/app.js`, `web/css/estilos.css`):** `mostrarDesgloseReceta` ahora recibe `{ desplazar = false }` y ejecuta `panel.scrollIntoView({ behavior: 'smooth', block: 'start' })` dentro de `requestAnimationFrame` solo cuando el usuario hace clic en **"Ver receta"** o en la fila del producto en *Recetas & Rentabilidad* (las recargas automáticas tras editar insumos mantienen `desplazar = false` para no saltar la pantalla). Se sumó `scroll-margin-top: 1rem` a `#panel-desglose-receta`.
+- **Contraste semántico en notificaciones en vivo (`web/css/estilos.css`):** se reforzaron `.evento-item` y sus variantes `.info`, `.exito`, `.peligro` y `.advertencia` con borde izquierdo de `4px` sólido, fondo tintado más visible (`0.10–0.12`), título en color semántico y separación con la hora (`.evento-titulo` con `gap: 0.5rem` y `small` con `flex-shrink: 0`) para distinguir cada tipo de alerta a simple vista.
+- **Ordenamiento por columnas en Inventario Base de Insumos (`web/index.html`, `web/css/estilos.css`, `web/js/logicaPwa.js`, `web/js/app.js`):**
+  - En `web/js/logicaPwa.js` se agregaron `COLUMNAS_ORDEN_INSUMOS`, `siguienteOrdenTabla` y `ordenarInsumosInventario` para ordenar de forma inmutable en sentido ascendente o descendente por `id`, `nombre` (alfabético en español), `stock_actual`, `stock_minimo`, `costo_unitario` y `estado` (`Stock bajo` → `Normal` → `Sin mínimo` → `Inactivo`), con desempate estable.
+  - En `web/index.html` y `web/js/app.js` las 6 cabeceras pasaron a botones interactivos (`.btn-orden-columna`) con flechas indicadoras (`▲`, `▼`, `⇅`) y atributo accesible `aria-sort`.
+- **Tests (`backend-node/tests/unit/logicaPwa.unit.test.js`, `backend-node/tests/integration/clientePwa.integration.test.js`):** se sumaron pruebas unitarias para `siguienteOrdenTabla` y `ordenarInsumosInventario` en las 6 columnas (incluyendo negativos, decimales y desempates), y aserciones de integración sobre `index.html` y `app.js`.
+- **Documentación (`web/README.md`, `docs/bitacora.md`):** se documentó el ordenamiento de inventario y los cambios de UI.
+Cómo probarlo:
+- `node --check web/js/logicaPwa.js; node --check web/js/app.js`
+- `npm --prefix backend-node test`
+- Abrir `http://localhost:3000/app/` (`Ctrl+Shift+R`) y probar: clic en "Ver receta", tarjetas del Monitor en Vivo y clics en las cabeceras de *Inventario Base de Insumos*.
+
+---
+
+## 07/12 — Implementación de mejoras seleccionadas (2.5, 2.6, 3.1, 4.1, 4.2, 5.2 y 5.3)
+Rama: `feature/mejoras-ui-inventario`.
+Qué se hizo y por qué:
+- **2.5 Recálculo en tiempo real desde compras manuales y recetas (`backend-django/apps/insumos/services.py`, `backend-django/apps/recetas/{services,views}.py`, `backend-node/src/services/eventosInternos.service.js`):** se extrajo `notificar_costos_recalculados_a_node` y se invocó vía `transaction.on_commit` en `registrar_compra_y_actualizar_costo(..., notificar_node=True)` (con `False` en importación por lote/seed) y mediante `actualizar_y_notificar_costo_producto` en `RecetaItemViewSet` y `ProductoViewSet.perform_update`. De este modo las caídas de margen debajo del objetivo impactan de inmediato en `costo.actualizado` y en la campanita.
+- **2.6 Bandeja persistente de alertas importantes (`backend-django/apps/usuarios/{models,services,serializers,views,urls}.py`, `web/js/app.js`):** se crearon los modelos `AlertaSistema` y `AlertaLeida` (migración `usuarios/0004`) para persistir alertas `STOCK_BAJO`, `STOCK_AGOTADO`, `MARGEN_BAJO` y `PEDIDO_CLAVE`, junto con `GET /api/alertas/` y `POST /api/alertas/marcar-leidas/` filtrados por rol/permiso del usuario y lectura individual por usuario. En el cliente web se cargan al iniciar sesión y se marcan leídas desde `#btn-limpiar-notificaciones`.
+- **3.1 Lista de compras sugerida automática (`backend-django/apps/insumos/{services,views}.py`, `web/{index.html,css/estilos.css,js/logicaPwa.js,js/app.js}`):** se implementó `generar_sugerencia_reposicion` y `GET /api/insumos/sugerencia-reposicion/` combinando insumos debajo del mínimo con el consumo promedio de `MovimientoStock` y el último proveedor registrado, más modal configurable en Inventario Base y `formatearPedidoReposicionWhatsapp` para copiar el pedido al portapapeles.
+- **4.1 y 4.2 Carta Digital Pública enriquecida y toggle "Agotado hoy" (`backend-django/apps/recetas/{models,serializers,views}.py`, `web/{carta.html,index.html,css/estilos.css,js/carta.js,js/logicaPwa.js,js/app.js}`):** se sumaron `categoria`, `descripcion_corta`, `etiquetas`, `imagen_url` (validada para admitir únicamente rutas locales `/...` o `data:image/` compatibles con CSP `img-src 'self' data:`) y `agotado_hoy` (migración `recetas/0004`), agrupando por categoría y filtros en `web/carta.html`, más `POST /api/productos/:id/toggle-agotado/` accesible con `recetas.editar` o `ventas.cobrar_ticket` desde Recetas y POS.
+- **5.2 Gráficos visuales offline en Reportes & Finanzas (`web/{index.html,css/estilos.css,js/logicaPwa.js,js/app.js}`):** se agregaron gráficos SVG/HTML sin dependencias externas (`construirDatosGraficosReportes`, `generarSvgBarrasDiarias`, `generarSvgMediosPago`, `generarSvgFranjasHorarias`) con cálculo en centavos enteros excluyendo ventas `ANULADA`.
+- **5.3 Historial visual de costos por producto en Recetas (`backend-node/src/controllers/productoResumen.controller.js`, `web/{index.html,css/estilos.css,js/logicaPwa.js,js/app.js}`):** `?limite=` configurable (`1..50`, default `15`) en `GET /api/productos/:id/resumen-costo`, gráfico SVG cronológico (`generarSvgEvolucionCostos`), variación porcentual (`formatearVariacionCostoPct`) y tabla de últimos recálculos dentro de `#panel-desglose-receta`.
+- **Documentación (`README.md`, `backend-django/README.md`, `backend-node/README.md`, `web/README.md`, `docs/{CONNECTIONS,ARCHITECTURE,seguridad,integracion,MATRIZ_HU,bitacora}.md`):** se comentaron como implementados los puntos `2.5`, `2.6`, `3.1`, `4.1`, `4.2`, `5.2` y `5.3` en `docs/SUGERENCIAS_MEJORAS.md` (archivo interno local agregado luego a `.gitignore`) sin modificar `5.4`, y se actualizaron READMEs por módulo, matriz de seguridad/HUs, flujos de integración, mapa de conexiones y arquitectura.
+Cómo probarlo:
+- `node --check web/js/logicaPwa.js; node --check web/js/app.js; node --check web/js/carta.js`
+- `npm --prefix backend-node test` (31 suites / 317 tests passed en esa fecha)
+- `$env:USE_SQLITE="True"; $env:DEMO_ACCESO_RAPIDO="false"; backend-django/.venv/Scripts/python.exe -m pytest backend-django/apps/usuarios/tests/api/test_api_alertas.py backend-django/apps/insumos/tests/api/test_api_sugerencia_reposicion.py backend-django/apps/recetas/tests/api/test_api_carta_enriquecida_y_notificaciones.py backend-django/apps/recetas/tests/api/test_api_carta_publica.py -v` (11 passed)
+
+---
+
+## 10/12 — Revisión de documentación, `.gitignore` y ampliación de tests
+Rama: `feature/mejoras-ui-inventario`.
+Qué se hizo y por qué:
+- **Exclusión en `.gitignore`:** se agregaron `docs/SUGERENCIAS_MEJORAS.md` y `docs/sugerencias_mejoras.md` en la sección de notas internas para que no se versionen en GitHub.
+- **Revisión documental:** se corrigieron los destinatarios válidos de `GET /api/alertas/` en `docs/seguridad.md` (`STOCK`, `COSTOS`, `PERSONAL`), se actualizaron las cifras y árbol de suites en `backend-django/README.md` y `backend-node/README.md` y se verificó sincronización contra el código vigente.
+- **Nuevos tests:**
+  - Django unitarios (`backend-django`): `apps/usuarios/tests/unit/test_unit_alertas_services.py` (destinatarios por rol/permiso/estado, truncado/validación e idempotencia al marcar leídas), `apps/insumos/tests/unit/test_unit_sugerencia_reposicion.py` (stock negativo, consumo cero, proveedor más reciente y rangos inválidos) y `apps/recetas/tests/unit/test_unit_carta_y_notificacion_receta.py` (normalización de etiquetas, validación CSP de `imagen_url`, recálculo sin cambios silencioso y permiso 403 en `toggle-agotado`).
+  - Node/PWA (`backend-node`): `tests/unit/productoResumen.unit.test.js` (`?limite=` por defecto `15`, máximo `50` y `404`), más nuevos casos en `tests/integration/clientePwa.integration.test.js` y `tests/integration/eventosInternos.integration.test.js` (propagación de `margenObjetivo` y `alertaMargenBajo`).
+Cómo probarlo:
+- `git check-ignore -v docs/SUGERENCIAS_MEJORAS.md`
+- `$env:USE_SQLITE="True"; $env:DEMO_ACCESO_RAPIDO="false"; backend-django/.venv/Scripts/python.exe -m pytest backend-django/apps/usuarios/tests/unit/test_unit_alertas_services.py backend-django/apps/usuarios/tests/api/test_api_alertas.py backend-django/apps/insumos/tests/unit/test_unit_sugerencia_reposicion.py backend-django/apps/insumos/tests/api/test_api_sugerencia_reposicion.py backend-django/apps/recetas/tests/unit/test_unit_carta_y_notificacion_receta.py backend-django/apps/recetas/tests/api/test_api_carta_enriquecida_y_notificaciones.py backend-django/apps/recetas/tests/api/test_api_carta_publica.py -v` (20 passed)
+- `npm --prefix backend-node test` (32 suites / 321 tests passed)
+
+---
+
+## 10/12 — Mejora 4.3: Datos de atención y contacto en BD + carrito transcripto a WhatsApp en Carta Digital
+Rama: `feature/mejoras-operativas-carta-reportes`.
+Qué se hizo y por qué:
+- **Backend Django (`apps/insumos/`, `apps/recetas/views.py`):** se agregaron `horarios_atencion`, `whatsapp_numero` e `instagram_url` en `ConfiguracionLocal` (migración `insumos/0004`), normalizadores estrictos en `services.py` (8..15 dígitos para WhatsApp; `@usuario` o URL `instagram.com` para Instagram), endpoints `GET`/`PUT`/`PATCH /api/configuracion-local/contacto/` protegidos por `EsDuenio` (`ConfiguracionContactoLocalView`) y exposición pública `contacto_local` dentro de `GET /api/carta-publica/`.
+- **Panel del Dueño (`web/index.html`, `web/js/app.js`):** tarjeta *"Datos de atención y contacto (Carta Digital)"* en `#vista-configuracion` con `#form-contacto-local` sincronizado vía `cargarContactoLocal()` / `guardarContactoLocal()`.
+- **Carta Digital Pública (`web/carta.html`, `web/js/carta.js`, `web/js/logicaPwa.js`, `web/css/estilos.css`):**
+  - Tarjeta `#carta-contacto-local` debajo del mapa con horarios, botón de chat a WhatsApp y enlace a Instagram (se oculta lo que esté vacío).
+  - Carrito persistido en `sessionStorage` (`sapori_carta_carrito`) con controles `−/+` bloqueados en `agotado_hoy`, recálculo en centavos enteros, sincronización de precios al actualizar y barra fija `#carta-barra-carrito`.
+  - Modal `#modal-pedido-carta` con validación obligatoria de **Nombre** y **Dirección**, campos opcionales separados **Aclaración del pedido** (*Para el local (quien prepara tu pedido)*) e **Indicaciones para la entrega** (*Para el delivery · Para agilizar y que sea más rápida la entrega*), botón **"Pedir por WhatsApp"** (`https://wa.me/<numero>?text=...` sin API y sin impactar stock/caja) y botón temporal **"Copiar pedido"** para pruebas.
+- **Sugerencias internas y documentación (`docs/{SUGERENCIAS_MEJORAS,CONNECTIONS,ARCHITECTURE,seguridad,MATRIZ_HU,bitacora}.md`, `backend-django/README.md`, `backend-node/README.md`, `web/README.md`):** se comentó `4.3` en `SUGERENCIAS_MEJORAS.md` (local ignorado), se registró `4.4` para el selector futuro de modalidad (*Retiro en mostrador* / *Consumo en el local*) y `4.5` para retirar *"Copiar pedido"* tras pruebas.
+Cómo probarlo:
+- `node --check web/js/logicaPwa.js; node --check web/js/app.js; node --check web/js/carta.js; node --check web/js/config.js`
+- `$env:USE_SQLITE="True"; $env:DEMO_ACCESO_RAPIDO="false"; backend-django/.venv/Scripts/python.exe -m pytest backend-django/apps/insumos/tests/api/test_api_contacto_local.py backend-django/apps/insumos/tests/api/test_api_condicion_fiscal.py backend-django/apps/recetas/tests/api/test_api_carta_publica.py backend-django/apps/recetas/tests/api/test_api_carta_enriquecida_y_notificaciones.py -v` (13 passed)
+- `npm --prefix backend-node test` (32 suites / 324 tests passed)

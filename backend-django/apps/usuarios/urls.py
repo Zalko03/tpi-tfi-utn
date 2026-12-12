@@ -6,6 +6,8 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from apps.usuarios.views import (
+    AlertaSistemaListView,
+    AlertaSistemaMarcarLeidasView,
     CambiarClaveView,
     DemoAccesoView,
     LoginView,
@@ -32,5 +34,11 @@ auth_patterns = [
 
 urlpatterns = [
     path("auth/", include(auth_patterns)),
+    path("alertas/", AlertaSistemaListView.as_view(), name="alertas-lista"),
+    path(
+        "alertas/marcar-leidas/",
+        AlertaSistemaMarcarLeidasView.as_view(),
+        name="alertas-marcar-leidas",
+    ),
     path("", include(router.urls)),
 ]

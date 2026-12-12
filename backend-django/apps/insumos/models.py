@@ -164,6 +164,24 @@ class ConfiguracionLocal(models.Model):
         default=CONDICION_NO_DECLARADA,
         verbose_name="Condición fiscal del local",
     )
+    horarios_atencion = models.CharField(
+        max_length=240,
+        blank=True,
+        default="",
+        verbose_name="Horarios de atención al público",
+    )
+    whatsapp_numero = models.CharField(
+        max_length=30,
+        blank=True,
+        default="",
+        verbose_name="WhatsApp para pedidos (solo dígitos con código de país)",
+    )
+    instagram_url = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        verbose_name="Instagram del local",
+    )
     actualizado_por = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

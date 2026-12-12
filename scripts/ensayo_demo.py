@@ -674,7 +674,16 @@ def _paso_carta_publica(
     if not items:
         raise ErrorPasoEnsayo("La carta pública devolvió 0 productos activos.")
 
-    claves_permitidas = {"id", "nombre", "precio_venta"}
+    claves_permitidas = {
+        "id",
+        "nombre",
+        "precio_venta",
+        "categoria",
+        "descripcion_corta",
+        "etiquetas",
+        "imagen_url",
+        "agotado_hoy",
+    }
     for item in items:
         claves = set(item.keys())
         if not claves.issubset(claves_permitidas) or "nombre" not in claves:

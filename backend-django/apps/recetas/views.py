@@ -1,5 +1,6 @@
 """ViewSets para productos y recetas."""
 
+from django.db import transaction
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -8,7 +9,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.comun.throttling import CartaPublicaRateThrottle, RecalculoRateThrottle
-from apps.insumos.services import obtener_criterio_iva_vigente
+from apps.insumos.services import (
+    notificar_costos_recalculados_a_node,
+    obtener_criterio_iva_vigente,
+    obtener_datos_contacto_local,
+)
 from apps.recetas.models import PrecioCompetencia, RecetaItem
 from apps.recetas.serializers import (
     CartaPublicaProductoSerializer,
@@ -18,8 +23,10 @@ from apps.recetas.serializers import (
 )
 from apps.recetas.services import (
     actualizar_costo_y_margen_producto,
+    actualizar_y_notificar_costo_producto,
     listar_productos_carta_publica,
     listar_productos_con_costos_optimizado,
+    obtener_desglose_costeo_producto,
     obtener_sugerencia_precio_producto,
 )
 from apps.usuarios.permissions import TieneAlgunPermiso, TienePermiso
@@ -42,6 +49,7 @@ class CartaPublicaView(APIView):
             {
                 "datos": serializer.data,
                 "total": len(serializer.data),
+                "contacto_local": obtener_datos_contacto_local(),
             },
             status=status.HTTP_200_OK,
         )
@@ -72,6 +80,8 @@ class ProductoViewSet(viewsets.ModelViewSet):
             return [TienePermiso("recetas.crear")()]
         elif self.action in ("update", "partial_update"):
             return [TienePermiso("recetas.editar")()]
+        elif self.action == "toggle_agotado":
+            return [TieneAlgunPermiso("recetas.editar", "ventas.cobrar_ticket")()]
         elif self.action == "destroy":
             return [TienePermiso("recetas.eliminar")()]
         elif self.action in ("recalcular", "recalcular_todos", "costo", "precio_sugerido"):
@@ -178,6 +188,59 @@ class ProductoViewSet(viewsets.ModelViewSet):
 
         return Response(sugerencia, status=status.HTTP_200_OK)
 
+    def perform_update(self, serializer):
+        costo_anterior = serializer.instance.costo_total_calculado
+        margen_anterior = serializer.instance.margen_bruto
+        producto = serializer.save()
+        if (
+            producto.costo_total_calculado != costo_anterior
+            or producto.margen_bruto != margen_anterior
+        ):
+            desglose = obtener_desglose_costeo_producto(producto)
+            resumen = [
+                {
+                    "producto_id": producto.id,
+                    "insumo_id": None,
+                    "nombre": producto.nombre,
+                    "costo_anterior": str(costo_anterior),
+                    "costo_nuevo": str(producto.costo_total_calculado),
+                    "margen_nuevo": str(producto.margen_bruto),
+                    "margen_objetivo": str(producto.margen_objetivo),
+                    "costo_mano_obra": desglose["costo_mano_obra"],
+                    "costo_descartables": desglose["costo_descartables"],
+                    "desglose_insumos": desglose["desglose_insumos"],
+                }
+            ]
+            transaction.on_commit(
+                lambda prods=resumen, nom=producto.nombre: notificar_costos_recalculados_a_node(
+                    prods, motivo=f"Actualización de producto {nom}"
+                )
+            )
+
+    @action(detail=True, methods=["post"], url_path="toggle-agotado")
+    def toggle_agotado(self, request, pk=None):
+        """Marca o desmarca rápidamente un producto como agotado hoy en la carta pública (4.2)."""
+        producto = self.get_object()
+        if isinstance(request.data, dict) and "agotado_hoy" in request.data:
+            nuevo_estado = bool(request.data.get("agotado_hoy"))
+        else:
+            nuevo_estado = not producto.agotado_hoy
+        producto.agotado_hoy = nuevo_estado
+        producto.save(update_fields=["agotado_hoy", "actualizado_en"])
+        return Response(
+            {
+                "id": producto.id,
+                "nombre": producto.nombre,
+                "agotado_hoy": producto.agotado_hoy,
+                "mensaje": (
+                    f"{producto.nombre} marcado como agotado por hoy."
+                    if producto.agotado_hoy
+                    else f"{producto.nombre} disponible nuevamente en la carta."
+                ),
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
 class RecetaItemViewSet(viewsets.ModelViewSet):
     queryset = RecetaItem.objects.select_related("producto", "insumo").all()
@@ -198,16 +261,25 @@ class RecetaItemViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         item = serializer.save()
-        actualizar_costo_y_margen_producto(item.producto)
+        actualizar_y_notificar_costo_producto(
+            item.producto,
+            motivo=f"Edición de receta ({item.producto.nombre})",
+        )
 
     def perform_update(self, serializer):
         item = serializer.save()
-        actualizar_costo_y_margen_producto(item.producto)
+        actualizar_y_notificar_costo_producto(
+            item.producto,
+            motivo=f"Edición de receta ({item.producto.nombre})",
+        )
 
     def perform_destroy(self, instance):
         producto = instance.producto
         instance.delete()
-        actualizar_costo_y_margen_producto(producto)
+        actualizar_y_notificar_costo_producto(
+            producto,
+            motivo=f"Edición de receta ({producto.nombre})",
+        )
 
 
 class PrecioCompetenciaViewSet(viewsets.ModelViewSet):
