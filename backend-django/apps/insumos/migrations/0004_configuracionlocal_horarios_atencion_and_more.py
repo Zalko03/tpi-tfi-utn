@@ -4,25 +4,36 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('insumos', '0003_movimientostock_insumo_stock_actual_and_more'),
+        ("insumos", "0003_movimientostock_insumo_stock_actual_and_more"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='configuracionlocal',
-            name='horarios_atencion',
-            field=models.CharField(blank=True, default='', max_length=240, verbose_name='Horarios de atención al público'),
+            model_name="configuracionlocal",
+            name="horarios_atencion",
+            field=models.CharField(
+                blank=True,
+                default="",
+                max_length=240,
+                verbose_name="Horarios de atención al público",
+            ),
         ),
         migrations.AddField(
-            model_name='configuracionlocal',
-            name='instagram_url',
-            field=models.CharField(blank=True, default='', max_length=200, verbose_name='Instagram del local'),
+            model_name="configuracionlocal",
+            name="instagram_url",
+            field=models.CharField(
+                blank=True, default="", max_length=200, verbose_name="Instagram del local"
+            ),
         ),
         migrations.AddField(
-            model_name='configuracionlocal',
-            name='whatsapp_numero',
-            field=models.CharField(blank=True, default='', max_length=30, verbose_name='WhatsApp para pedidos (solo dígitos con código de país)'),
+            model_name="configuracionlocal",
+            name="whatsapp_numero",
+            field=models.CharField(
+                blank=True,
+                default="",
+                max_length=30,
+                verbose_name="WhatsApp para pedidos (solo dígitos con código de país)",
+            ),
         ),
     ]

@@ -38,7 +38,9 @@ class TestUnitCartaYNotificacionReceta:
         assert guardado.etiquetas == ["sin_tacc", "vegano", "a", "b", "c", "d"]
 
         # Lista inválida en etiquetas
-        ser_mal_tags = ProductoSerializer(instance=prod, data={"etiquetas": "sin_tacc"}, partial=True)
+        ser_mal_tags = ProductoSerializer(
+            instance=prod, data={"etiquetas": "sin_tacc"}, partial=True
+        )
         assert not ser_mal_tags.is_valid()
 
         # URLs no permitidas por CSP o inseguras

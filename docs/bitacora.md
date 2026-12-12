@@ -21,6 +21,28 @@ Cómo probarlo:
 (Las entradas nuevas se agregan arriba)
 
 ---
+Fecha: 2026-12-11
+Tarea: Corrección de pipeline CI (Ruff format y ensayo_demo con carta pública enriquecida)
+Rama: feature/mejoras-operativas-carta-reportes
+Cambios realizados:
+- **Script de ensayo demo (`scripts/ensayo_demo.py`):** en `_paso_carta_publica`, se amplió `claves_permitidas` a `{"id", "nombre", "precio_venta", "categoria", "descripcion_corta", "etiquetas", "imagen_url", "agotado_hoy"}` para acompañar el contrato enriquecido de `GET /api/carta-publica/`, manteniendo estrictamente bloqueada la exposición de costos, márgenes, mano de obra o recetas.
+- **Formato Python (`ruff==0.6.9`):** se aplicó `ruff format` sobre los 10 archivos Python modificados/creados en `backend-django/` (migraciones, servicios, vistas, serializadores y tests) y sobre `scripts/ensayo_demo.py`.
+Conexiones nuevas o modificadas (reflejadas en docs/CONNECTIONS.md):
+- Ninguna (solo alineación de validación en `ensayo_demo.py` y formato).
+Problemas y decisiones técnicas:
+- En CI fallaba `Linter Python (Ruff)` en `ruff format --check` por 10 archivos sin formatear (con `ruff check` ya en verde) y `Tests Django` porque `test_api_ensayo_demo.py` ejecutaba `_paso_carta_publica` contra la lista anterior de 3 claves permitidas. El check de Docker Compose quedaba en `Skipped` al depender de `test-django`.
+Archivos tocados:
+- `scripts/ensayo_demo.py`
+- `backend-django/apps/insumos/{migrations/0004_configuracionlocal_horarios_atencion_and_more.py,services.py,views.py,tests/api/test_api_contacto_local.py}`
+- `backend-django/apps/recetas/{migrations/0004_producto_agotado_hoy_producto_categoria_and_more.py,serializers.py,tests/api/test_api_carta_enriquecida_y_notificaciones.py,tests/unit/test_unit_carta_y_notificacion_receta.py}`
+- `backend-django/apps/usuarios/{migrations/0004_alertasistema_alertaleida.py,services.py}`
+- `docs/bitacora.md`
+Cómo probarlo:
+- `ruff check backend-django/ ai-service/ && ruff format --check backend-django/ ai-service/`
+- `cd backend-django && USE_SQLITE=True DJANGO_DEBUG=True DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1 DJANGO_LOG_LEVEL=WARNING DEMO_ACCESO_RAPIDO=false .venv/Scripts/python.exe -m pytest -q` (en Windows sin `bash` nativo, excluir `-k "not test_wrapper_sh_falla_sin_urls_explicitas"`)
+---
+
+---
 Fecha: 2026-11-21
 Tarea: F6 — Documentación para la cátedra y actualización de matriz HU
 Rama: docs/entrega-final

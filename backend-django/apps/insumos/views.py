@@ -142,7 +142,9 @@ class InsumoViewSet(viewsets.ModelViewSet):
             dias_analisis = int(request.query_params.get("dias_analisis", 14))
             dias_cobertura = int(request.query_params.get("dias_cobertura", 7))
         except (TypeError, ValueError) as exc:
-            raise serializers.ValidationError("Los días de análisis y cobertura deben ser números enteros.") from exc
+            raise serializers.ValidationError(
+                "Los días de análisis y cobertura deben ser números enteros."
+            ) from exc
 
         try:
             resultado = generar_sugerencia_reposicion(

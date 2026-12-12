@@ -84,7 +84,10 @@ class TestApiCartaEnriquecidaYNotificaciones:
         )
 
         # Anónimo rechazado -> 401
-        assert client.post(f"/api/productos/{prod.id}/toggle-agotado/").status_code == status.HTTP_401_UNAUTHORIZED
+        assert (
+            client.post(f"/api/productos/{prod.id}/toggle-agotado/").status_code
+            == status.HTTP_401_UNAUTHORIZED
+        )
 
         # Cajero sí puede marcar agotado hoy desde POS (ventas.cobrar_ticket)
         client.force_authenticate(user=usuarios["cajero"])
@@ -128,7 +131,12 @@ class TestApiCartaEnriquecidaYNotificaciones:
             with django_capture_on_commit_callbacks(execute=True):
                 res_item = client.post(
                     "/api/recetas-items/",
-                    {"producto": prod.id, "insumo": insumo.id, "cantidad": "20.0000", "unidad": "g"},
+                    {
+                        "producto": prod.id,
+                        "insumo": insumo.id,
+                        "cantidad": "20.0000",
+                        "unidad": "g",
+                    },
                     format="json",
                 )
             assert res_item.status_code == status.HTTP_201_CREATED
@@ -138,7 +146,9 @@ class TestApiCartaEnriquecidaYNotificaciones:
 
         # Compra manual también dispara notificar_costos_recalculados_a_node (2.5)
         RecetaItem.objects.filter(producto=prod).update(cantidad=Decimal("20.0000"))
-        with patch("apps.insumos.services.notificar_costos_recalculados_a_node") as mock_compra_notif:
+        with patch(
+            "apps.insumos.services.notificar_costos_recalculados_a_node"
+        ) as mock_compra_notif:
             with django_capture_on_commit_callbacks(execute=True):
                 registrar_compra_y_actualizar_costo(
                     proveedor=prov,

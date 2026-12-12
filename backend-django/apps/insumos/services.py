@@ -1081,9 +1081,7 @@ def generar_sugerencia_reposicion(
         .values("insumo_id")
         .annotate(total=Sum("cantidad_base"))
     )
-    consumo_por_insumo = {
-        row["insumo_id"]: (row["total"] or Decimal("0")) for row in consumos_rows
-    }
+    consumo_por_insumo = {row["insumo_id"]: (row["total"] or Decimal("0")) for row in consumos_rows}
 
     compras_recientes = (
         Compra.objects.filter(insumo_id__in=insumo_ids)
@@ -1126,7 +1124,9 @@ def generar_sugerencia_reposicion(
                 "nivel": nivel,
                 "stock_actual": str(ins.stock_actual),
                 "stock_minimo": str(ins.stock_minimo),
-                "consumo_periodo": str(consumo_periodo.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)),
+                "consumo_periodo": str(
+                    consumo_periodo.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+                ),
                 "consumo_diario_promedio": str(consumo_diario),
                 "stock_objetivo": str(stock_objetivo),
                 "cantidad_sugerida": str(cantidad_sugerida),

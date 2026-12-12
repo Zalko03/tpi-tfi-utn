@@ -33,7 +33,10 @@ class TestApiContactoLocal:
 
     def test_solo_duenio_puede_consultar_y_actualizar_contacto_local(self, client, usuarios):
         # Anónimo -> 401
-        assert client.get("/api/configuracion-local/contacto/").status_code == status.HTTP_401_UNAUTHORIZED
+        assert (
+            client.get("/api/configuracion-local/contacto/").status_code
+            == status.HTTP_401_UNAUTHORIZED
+        )
 
         # Encargado y Cajero -> 403
         for rol_no_duenio in ("encargado", "cajero"):

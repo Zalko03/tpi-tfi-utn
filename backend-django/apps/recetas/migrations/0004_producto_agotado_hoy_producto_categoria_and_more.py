@@ -4,35 +4,40 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('recetas', '0003_producto_margen_objetivo_producto_redondeo_multiplo_and_more'),
+        ("recetas", "0003_producto_margen_objetivo_producto_redondeo_multiplo_and_more"),
     ]
 
     operations = [
         migrations.AddField(
-            model_name='producto',
-            name='agotado_hoy',
-            field=models.BooleanField(default=False, verbose_name='Agotado temporalmente hoy'),
+            model_name="producto",
+            name="agotado_hoy",
+            field=models.BooleanField(default=False, verbose_name="Agotado temporalmente hoy"),
         ),
         migrations.AddField(
-            model_name='producto',
-            name='categoria',
-            field=models.CharField(blank=True, default='', max_length=60, verbose_name='Categoría en carta'),
+            model_name="producto",
+            name="categoria",
+            field=models.CharField(
+                blank=True, default="", max_length=60, verbose_name="Categoría en carta"
+            ),
         ),
         migrations.AddField(
-            model_name='producto',
-            name='descripcion_corta',
-            field=models.CharField(blank=True, default='', max_length=200, verbose_name='Descripción corta para carta'),
+            model_name="producto",
+            name="descripcion_corta",
+            field=models.CharField(
+                blank=True, default="", max_length=200, verbose_name="Descripción corta para carta"
+            ),
         ),
         migrations.AddField(
-            model_name='producto',
-            name='etiquetas',
-            field=models.JSONField(blank=True, default=list, verbose_name='Etiquetas dietarias'),
+            model_name="producto",
+            name="etiquetas",
+            field=models.JSONField(blank=True, default=list, verbose_name="Etiquetas dietarias"),
         ),
         migrations.AddField(
-            model_name='producto',
-            name='imagen_url',
-            field=models.TextField(blank=True, default='', verbose_name='Imagen opcional (ruta local o data URL WebP)'),
+            model_name="producto",
+            name="imagen_url",
+            field=models.TextField(
+                blank=True, default="", verbose_name="Imagen opcional (ruta local o data URL WebP)"
+            ),
         ),
     ]

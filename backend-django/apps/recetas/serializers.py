@@ -218,7 +218,12 @@ class ProductoSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("La imagen supera el tamaño permitido para la carta.")
         es_ruta_local = limpia.startswith("/") and not limpia.startswith("//")
         es_data_url = limpia.lower().startswith(
-            ("data:image/webp;base64,", "data:image/png;base64,", "data:image/jpeg;base64,", "data:image/jpg;base64,")
+            (
+                "data:image/webp;base64,",
+                "data:image/png;base64,",
+                "data:image/jpeg;base64,",
+                "data:image/jpg;base64,",
+            )
         )
         if not (es_ruta_local or es_data_url):
             raise serializers.ValidationError(

@@ -643,9 +643,9 @@ def listar_alertas_para_usuario(
     limite_seguro = max(1, min(int(limite or 30), 100))
     qs_base = AlertaSistema.objects.filter(destinatario__in=destinatarios)
     ids_leidas = set(
-        AlertaLeida.objects.filter(usuario=usuario, alerta__destinatario__in=destinatarios).values_list(
-            "alerta_id", flat=True
-        )
+        AlertaLeida.objects.filter(
+            usuario=usuario, alerta__destinatario__in=destinatarios
+        ).values_list("alerta_id", flat=True)
     )
     no_leidas = qs_base.exclude(id__in=ids_leidas).count()
 
@@ -674,9 +674,7 @@ def marcar_alertas_leidas(
             return 0
         qs = qs.filter(id__in=ids_limpios)
 
-    ya_leidas = set(
-        AlertaLeida.objects.filter(usuario=usuario).values_list("alerta_id", flat=True)
-    )
+    ya_leidas = set(AlertaLeida.objects.filter(usuario=usuario).values_list("alerta_id", flat=True))
     pendientes_ids = list(qs.exclude(id__in=ya_leidas).values_list("id", flat=True))
     if not pendientes_ids:
         return 0
